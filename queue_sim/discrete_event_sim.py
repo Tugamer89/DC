@@ -1,6 +1,6 @@
+import heapq
 import logging
 
-# TODO: implement the event queue!
 # suggestion: have a look at the heapq library (https://docs.python.org/dev/library/heapq.html)
 # and in particular heappush and heappop
 
@@ -28,21 +28,20 @@ class Simulation:
         """
 
         self.t = 0  # simulated time
-        # TODO: set up self.events as an empty queue
-        # TODO: set up the counter used to generate event_ids, e.g. self.event_id = 0
+        self.events = []  # empty priority queue
+        self.event_id = 0  # id counter
 
     def schedule(self, delay, event):
         """Add an event to the event queue after the required delay."""
 
-        # TODO: add the tuple (self.t + delay, event_id, event) to the queue, using the current
-        # value of the counter as event_id; then increment the counter,
-        # so that the next event gets a different event_id.
+        heapq.heappush(self.events, (self.t + delay, self.event_id, event))
+        self.event_id += 1
 
     def run(self, max_t=float('inf')):
         """Run the simulation. If max_t is specified, stop it at that time."""
 
-        while ...:  # TODO: as long as the event queue is not empty:
-            t, event_id, event = ... # TODO: get the first event from the queue (the tuple with the smallest t, and among those the smallest event_id)
+        while self.events:
+            t, event_id, event = heapq.heappop(self.events)
             if t > max_t:
                 break
             self.t = t

@@ -59,13 +59,13 @@ class Queues(Simulation):
 
         self.schedule(expovariate(self.arrival_rate), Arrival(job_id))
 
-    def schedule_completion(self, job_id, queue_index):  # TODO: complete this method
+    def schedule_completion(self, job_id, queue_index):
         """Schedule the completion of a job."""
         
         # schedule the time of the completion event
         # check `schedule_arrival` for inspiration
         
-        self.schedule(..., ...)
+        self.schedule(expovariate(self.mu), Completion(job_id, queue_index))
 
     def queue_len(self, i):
         """Return the length of the i-th queue.
@@ -81,7 +81,7 @@ class Arrival(Event):
     def __init__(self, job_id):
         self.id = job_id
 
-    def process(self, sim: Queues):  # TODO: complete this method
+    def process(self, sim: Queues):
         sim.arrivals[self.id] = sim.t  # set the arrival time of the job
         sample_queues = sample(range(sim.n), sim.d)  # sample the id of d queues at random
         queue_index = min(sample_queues, key=sim.queue_len)  # shortest queue among the sampled ones
@@ -90,13 +90,13 @@ class Arrival(Event):
 
         # implement the following logic:
 
-        # if there is no running job in the queue:
-            # set the incoming one
-            # schedule its completion
-        # otherwise, put the job into the queue
-        # schedule the arrival of the next job
+        if sim.running[queue_index] is None:
+            sim.running[queue_index] = self.id
+            sim.schedule_completion(self.id, queue_index)
+        else:
+            sim.queues[queue_index].append(self.id)
 
-        # if you are looking for inspiration, check the `Completion` class below
+        sim.schedule_arrival(self.id + 1)
 
 
 class Completion(Event):

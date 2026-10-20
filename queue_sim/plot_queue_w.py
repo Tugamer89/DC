@@ -8,7 +8,6 @@ from matplotlib import pyplot as plt
 
 from queue_sim import CSV_COLUMNS
 
-
 Row = collections.namedtuple('Row', CSV_COLUMNS)
 
 Params = collections.namedtuple('Params', 'mu max_t n d')
@@ -56,7 +55,7 @@ def plot(data: dict[Params, list[tuple[float, float]]], log_scale: bool):
 
 def main():
 
-    description = """Plot the W metric of an MMN queue from a CSV file, use lambda as x-axis.
+    """Plot the W metric of an MMN queue from a CSV file, use lambda as x-axis.
     
     You can specify multiple values for mu, max-t, n and d. The program will plot the W metric for
     all the combinations of these values that are present in the CSV file.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 
 import argparse
-import csv
 import collections
+import csv
 import logging
+import sys
 from random import expovariate, sample, seed
 
-from discrete_event_sim import Simulation, Event
+from discrete_event_sim import Event, Simulation
 
 # One possible modification is to use a different distribution for job sizes or and/or interarrival times.
 # Weibull distributions (https://en.wikipedia.org/wiki/Weibull_distribution) are a generalization of the
@@ -134,7 +135,7 @@ def main():
 
     if any(x <= 0 for x in params):
         logging.error("lambd, mu, max-t, n and d must all be positive")
-        exit(1)
+        sys.exit(1)
 
     if args.seed:
         seed(args.seed)  # set a seed to make experiments repeatable

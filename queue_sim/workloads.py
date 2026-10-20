@@ -1,11 +1,11 @@
 import csv
-from datetime import datetime
+import functools
 import gzip
+import math
 import os
 import os.path
-import functools
-import math
 import random
+from datetime import datetime
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 

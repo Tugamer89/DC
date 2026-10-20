@@ -6,9 +6,8 @@ import enum
 import logging
 import random
 
+from discrete_event_sim import Event, Simulation
 from matplotlib import pyplot as plt
-
-from discrete_event_sim import Simulation, Event
 
 
 class Condition(enum.Enum):

@@ -21,7 +21,7 @@ def parse_rows(reader: csv.reader):
                   n=int(row.n), d=int(row.d), w=float(row.w))
 
 
-def read_csv(filename: str, mu: list[float], max_t: list[float], n: list[int], d: list[int]) \
+def read_csv(filename: str, mu: list[float], max_t: list[float], n: list[int], d: list[int], lambd: list[float]) \
       -> dict[Params, list[tuple[float, float]]]:
     """Read the CSV file and return a dictionary with the data.
     
@@ -32,7 +32,7 @@ def read_csv(filename: str, mu: list[float], max_t: list[float], n: list[int], d
 
     with open(filename, 'r') as f:
         for row in parse_rows(csv.reader(f)):
-            if row.mu in mu and row.max_t in max_t and row.n in n and row.d in d:
+            if row.mu in mu and row.max_t in max_t and row.n in n and row.d in d and row.lambd in lambd:
                 data[Params(row.mu, row.max_t, row.n, row.d)].append((row.lambd, row.w))
     return data
 
@@ -78,6 +78,8 @@ def main():
     parser.add_argument('--d', type=int, nargs='*', default=[1], help="number of queues to sample")
     parser.add_argument('--log-scale', action='store_true',
                         help="use a logarithmic scale for the y-axis")
+    # added --lambd argument to plot with Mitzenmacher's analysis
+    parser.add_argument('--lambd', type=float, nargs='*', default=[0.5], help="arrival rate")
     args = parser.parse_args()
 
     data = read_csv(args.filename, args.mu, args.max_t, args.n, args.d)

@@ -23,7 +23,7 @@ from discrete_event_sim import Event, Simulation
 
 
 # columns saved in the CSV file
-CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w']
+CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w', ]
 
 
 class Queues(Simulation):

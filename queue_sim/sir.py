@@ -100,6 +100,8 @@ class MonitorSIR(Event):
         if infected > 0:  # if nobody is infected anymore, the simulation is over.
             sim.schedule(self.interval, self)
 
+        ctr = collections.Counter([len(queue) for queue in sim.queues])
+        sim.l.append(ctr)
 
 def main():
     parser = argparse.ArgumentParser()

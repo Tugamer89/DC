@@ -23,7 +23,7 @@ from discrete_event_sim import Event, Simulation
 
 
 # columns saved in the CSV file
-CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w', ]
+CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w']
 
 
 class Queues(Simulation):
@@ -46,6 +46,10 @@ class Queues(Simulation):
         self.d = d
         self.mu = mu
         self.arrival_rate = lambd * n  # frequency of new jobs is proportional to the number of queues
+        
+        self.qlen_counts = collections.defaultdict(int)
+        self.qlen_samples_count = 0
+        
         self.schedule(expovariate(lambd), Arrival(0))  # schedule the first arrival
 
     def schedule_arrival(self, job_id):
@@ -118,6 +122,23 @@ class Completion(Event):
             sim.running[queue_index] = None  # no job is running on the queue
 
 
+class MonitorQueues(Event):
+    """Queues sampling."""
+    
+    def __init__(self, interval, max_len=14):
+        self.interval = interval
+        self.max_len = max_len
+
+    def process(self, sim: Queues):
+        lengths = [sim.queue_len(i) for i in range(sim.n)]
+        
+        for i in range(1, self.max_len + 1):
+            sim.qlen_counts[i] += sum(1 for l in lengths if l >= i)
+        sim.qlen_samples_count += 1
+        
+        sim.schedule(self.interval, self)
+
+
 def main():
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument('--lambd', type=float, default=0.7, help="arrival rate")
@@ -128,6 +149,9 @@ def main():
     parser.add_argument('--csv', help="CSV file in which to store results")
     parser.add_argument("--seed", help="random seed")
     parser.add_argument("--verbose", action='store_true')
+    parser.add_argument("--csv-qlen", help="CSV file in which to store queue lengths")
+    parser.add_argument("--warmup", type=float, default=10_000, help="Warm-up time before start sampling queues lengths")
+    parser.add_argument("--monitor-interval", type=int, default=1, help="Interval between queue length samples")
     args = parser.parse_args()
 
     params = [getattr(args, column) for column in CSV_COLUMNS[:-1]]
@@ -147,6 +171,10 @@ def main():
         logging.warning("The system is unstable: lambda >= mu")
 
     sim = Queues(args.lambd, args.mu, args.n, args.d)
+    
+    if args.csv_qlen:
+        sim.schedule(args.warmup, MonitorQueues(args.monitor_interval))
+    
     sim.run(args.max_t)
 
     completions = sim.completions
@@ -160,6 +188,14 @@ def main():
         with open(args.csv, 'a', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(params + [W])
+            
+    if args.csv_qlen:
+        with open(args.csv_qlen, 'a', newline='') as f:
+            writer = csv.writer(f)
+            for i in range(1, 15):
+                fraction = sim.qlen_counts[i] / (sim.qlen_samples_count * sim.n)
+                # [lambd, d, size, fraction]
+                writer.writerow([params[0], params[-1], i, fraction])
 
 
 if __name__ == '__main__':

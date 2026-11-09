@@ -9,6 +9,10 @@ from random import expovariate, sample, seed
 
 from discrete_event_sim import Event, Simulation
 
+# New imports
+import workloads
+import itertools
+
 # One possible modification is to use a different distribution for job sizes or and/or interarrival times.
 # Weibull distributions (https://en.wikipedia.org/wiki/Weibull_distribution) are a generalization of the
 # exponential distribution, and can be used to see what happens when values are more uniform (shape > 1,
@@ -34,7 +38,7 @@ class Queues(Simulation):
     the shortest one.
     """
 
-    def __init__(self, lambd, mu, n, d):
+    def __init__(self, lambd, mu, n, d, lb, sched, workload, arrival_shape = 1.0, size_shape = 0.3):
         super().__init__()
         self.running = [None] * n  # if not None, the id of the running job (per queue)
         self.queues = [collections.deque() for _ in range(n)]  # FIFO queues of the system
@@ -49,8 +53,32 @@ class Queues(Simulation):
         
         self.qlen_counts = collections.defaultdict(int)
         self.qlen_samples_count = 0
-        
-        self.schedule(expovariate(lambd), Arrival(0))  # schedule the first arrival
+
+        # Generatore di workload, in modo che basti chiamare la funzione generica che è stat specificata dal costruttore della lista
+
+        if workload == "weibull":
+            self.arrival_gen = workloads.weibull_generator(arrival_shape, 1.0 / self.arrival_rate)
+            self.size_gen = workloads.weibull_generator(size_shape, 1.0 / self.mu)
+
+        elif workload == "mustang":
+            trace = workloads.parse_mustang()
+            normalized_trace = workloads.normalize_trace(trace, self.arrival_rate, self.mu)
+
+            delays, sizes = zip(*normalized_trace)
+            
+            delay_iter = itertools.cycle(delays)
+            size_iter = itertools.cycle(sizes)
+            
+            self.arrival_gen = lambda: next(delay_iter)
+            self.size_gen = lambda: next(size_iter)
+
+        else:
+            self.arrival_gen = lambda: expovariate(self.arrival_rate)
+            self.size_gen = lambda: expovariate(self.mu)
+
+        # TODO aggiungere lb e sched
+
+        self.schedule(self.arrival_gen(), Arrival(0))  # schedule the first arrival
 
     def schedule_arrival(self, job_id):
         """Schedule the arrival of a new job."""
@@ -61,7 +89,7 @@ class Queues(Simulation):
         # memoryless behavior results in exponentially distributed times between arrivals (we use `expovariate`)
         # the rate of arrivals is proportional to the number of queues
 
-        self.schedule(expovariate(self.arrival_rate), Arrival(job_id))
+        self.schedule(self.arrival_gen(), Arrival(job_id))
 
     def schedule_completion(self, job_id, queue_index):
         """Schedule the completion of a job."""
@@ -69,7 +97,7 @@ class Queues(Simulation):
         # schedule the time of the completion event
         # check `schedule_arrival` for inspiration
         
-        self.schedule(expovariate(self.mu), Completion(job_id, queue_index))
+        self.schedule(self.size_gen(), Completion(job_id, queue_index))
 
     def queue_len(self, i):
         """Return the length of the i-th queue.
@@ -152,6 +180,9 @@ def main():
     parser.add_argument("--csv-qlen", help="CSV file in which to store queue lengths")
     parser.add_argument("--warmup", type=float, default=10_000, help="Warm-up time before start sampling queues lengths")
     parser.add_argument("--monitor-interval", type=int, default=1, help="Interval between queue length samples")
+    parser.add_argument("--lb", choices=["sm", "rr", "scq"], default="sm", help="Load balancing policy: Supermarket, Round Robin, Single Central Queue")
+    parser.add_argument("--sched", choices=["fifo", "sjf", "srpt"], default="fifo", help="Scheduling policy: First In First Out, Shortest Job First, Shortest Remaining Processing Time")
+    parser.add_argument("--workload", choices=["exp", "weibull", "mustang"], default="exp", help="Workload type")
     args = parser.parse_args()
 
     params = [getattr(args, column) for column in CSV_COLUMNS[:-1]]
@@ -170,7 +201,8 @@ def main():
     if args.lambd >= args.mu:
         logging.warning("The system is unstable: lambda >= mu")
 
-    sim = Queues(args.lambd, args.mu, args.n, args.d)
+    # TODO ottenere e passare arrival_shape e size_shape
+    sim = Queues(args.lambd, args.mu, args.n, args.d, args.lb, args.sched, args.workload)
     
     if args.csv_qlen:
         sim.schedule(args.warmup, MonitorQueues(args.monitor_interval))

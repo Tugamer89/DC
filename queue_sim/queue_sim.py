@@ -54,6 +54,13 @@ class Queues(Simulation):
         self.qlen_counts = collections.defaultdict(int)
         self.qlen_samples_count = 0
 
+        self.lb = lb
+        self.sched = sched
+        self.rr_index = 0
+
+        if self.lb == "scq":
+            self.central_queue = collections.deque()
+
         # Generatore di workload, in modo che basti chiamare la funzione generica che è stat specificata dal costruttore della lista
 
         if workload == "weibull":
@@ -76,7 +83,7 @@ class Queues(Simulation):
             self.arrival_gen = lambda: expovariate(self.arrival_rate)
             self.size_gen = lambda: expovariate(self.mu)
 
-        # TODO aggiungere lb e sched
+        # TODO aggiungere scheduling
 
         self.schedule(self.arrival_gen(), Arrival(0))  # schedule the first arrival
 
@@ -104,6 +111,9 @@ class Queues(Simulation):
         
         Notice that the currently running job is counted even if it is not in self.queues[i]."""
 
+        if self.lb == "scq":
+            return self.running[i] is not None
+
         return (self.running[i] is not None) + len(self.queues[i])
 
 
@@ -115,18 +125,39 @@ class Arrival(Event):
 
     def process(self, sim: Queues):
         sim.arrivals[self.id] = sim.t  # set the arrival time of the job
-        sample_queues = sample(range(sim.n), sim.d)  # sample the id of d queues at random
-        queue_index = min(sample_queues, key=sim.queue_len)  # shortest queue among the sampled ones
-        # check the key argument of the min built-in function:
-        # https://docs.python.org/3/library/functions.html#min
 
-        # implement the following logic:
+        # Choosing server
 
-        if sim.running[queue_index] is None:
-            sim.running[queue_index] = self.id
-            sim.schedule_completion(self.id, queue_index)
+        chosen_server = None
+
+        if sim.lb == "scq":
+            idle_servers = [i for i in range(sim.n) if sim.running[i] is None]
+            if idle_servers:
+                chosen_server = idle_servers[0]
+
+        elif sim.lb == "rr":
+            chosen_server = sim.rr_index
+            sim.rr_index = (sim.rr_index + 1) % sim.n
+
+        else:  # sm
+            sample_queues = sample(range(sim.n), sim.d)  # sample the id of d queues at random
+            chosen_server = min(sample_queues, key=sim.queue_len)  # shortest queue among the sampled ones
+
+        # Forwarding job to the chosen server
+
+        if sim.lb == "scq":
+            if chosen_server is None:
+                sim.central_queue.append(self.id)
+            else:
+                sim.running[chosen_server] = self.id
+                sim.schedule_completion(self.id, chosen_server)
+
+        elif sim.running[chosen_server] is None:  # rr and sm 
+            sim.running[chosen_server] = self.id
+            sim.schedule_completion(self.id, chosen_server)
+
         else:
-            sim.queues[queue_index].append(self.id)
+            sim.queues[chosen_server].append(self.id)
 
         sim.schedule_arrival(self.id + 1)
 
@@ -142,7 +173,9 @@ class Completion(Event):
         queue_index = self.queue_index
         assert sim.running[queue_index] == self.job_id  # the job must be the one running
         sim.completions[self.job_id] = sim.t
-        queue = sim.queues[queue_index]
+
+        queue = sim.central_queue if sim.lb == "scq" else sim.queues[queue_index]
+        
         if queue:  # queue is not empty
             sim.running[queue_index] = new_job_id = queue.popleft()  # assign the first job in the queue
             sim.schedule_completion(new_job_id, queue_index)  # schedule its completion
@@ -180,7 +213,7 @@ def main():
     parser.add_argument("--csv-qlen", help="CSV file in which to store queue lengths")
     parser.add_argument("--warmup", type=float, default=10_000, help="Warm-up time before start sampling queues lengths")
     parser.add_argument("--monitor-interval", type=int, default=1, help="Interval between queue length samples")
-    parser.add_argument("--lb", choices=["sm", "rr", "scq"], default="sm", help="Load balancing policy: Supermarket, Round Robin, Single Central Queue")
+    parser.add_argument("--lb", choices=["sm", "scq", "rr"], default="sm", help="Load balancing policy: Supermarket, Single Central Queue, Round Robin")
     parser.add_argument("--sched", choices=["fifo", "sjf", "srpt"], default="fifo", help="Scheduling policy: First In First Out, Shortest Job First, Shortest Remaining Processing Time")
     parser.add_argument("--workload", choices=["exp", "weibull", "mustang"], default="exp", help="Workload type")
     parser.add_argument("--arrival-shape", type=float, default=None, help="Shape of the Weibull distribution for arrival rate")

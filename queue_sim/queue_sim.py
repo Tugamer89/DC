@@ -38,7 +38,7 @@ class Queues(Simulation):
     the shortest one.
     """
 
-    def __init__(self, lambd, mu, n, d, lb, sched, workload, arrival_shape = 1.0, size_shape = 0.3):
+    def __init__(self, lambd, mu, n, d, lb, sched, workload, arrival_shape, size_shape):
         super().__init__()
         self.running = [None] * n  # if not None, the id of the running job (per queue)
         self.queues = [collections.deque() for _ in range(n)]  # FIFO queues of the system
@@ -183,6 +183,8 @@ def main():
     parser.add_argument("--lb", choices=["sm", "rr", "scq"], default="sm", help="Load balancing policy: Supermarket, Round Robin, Single Central Queue")
     parser.add_argument("--sched", choices=["fifo", "sjf", "srpt"], default="fifo", help="Scheduling policy: First In First Out, Shortest Job First, Shortest Remaining Processing Time")
     parser.add_argument("--workload", choices=["exp", "weibull", "mustang"], default="exp", help="Workload type")
+    parser.add_argument("--arrival-shape", type=float, default=None, help="Shape of the Weibull distribution for arrival rate")
+    parser.add_argument("--size-shape", type=float, default=None, help="Shape of the Weibull distribution for size of the jobs")
     args = parser.parse_args()
 
     params = [getattr(args, column) for column in CSV_COLUMNS[:-1]]
@@ -191,6 +193,14 @@ def main():
     if any(x <= 0 for x in params):
         logging.error("lambd, mu, max-t, n and d must all be positive")
         sys.exit(1)
+
+    if args.workload != "weibull" and (args.arrival_shape is not None or args.size_shape is not None):
+        logging.warning("arrival-shape and size-shape have meaning only with workload=weibull")
+
+    if args.arrival_shape is None:
+        args.arrival_shape = 1.0
+    if args.size_shape is None:
+        args.size_shape = 0.5
 
     if args.seed:
         seed(args.seed)  # set a seed to make experiments repeatable
@@ -201,8 +211,7 @@ def main():
     if args.lambd >= args.mu:
         logging.warning("The system is unstable: lambda >= mu")
 
-    # TODO ottenere e passare arrival_shape e size_shape
-    sim = Queues(args.lambd, args.mu, args.n, args.d, args.lb, args.sched, args.workload)
+    sim = Queues(args.lambd, args.mu, args.n, args.d, args.lb, args.sched, args.workload, args.arrival_shape, args.size_shape)
     
     if args.csv_qlen:
         sim.schedule(args.warmup, MonitorQueues(args.monitor_interval))

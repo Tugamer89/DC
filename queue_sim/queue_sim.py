@@ -7,10 +7,10 @@ import logging
 import sys
 from random import expovariate, sample, seed
 
-from discrete_event_sim import Event, Simulation
+from queue_sim.discrete_event_sim import Event, Simulation
 
 # New imports
-import workloads
+from queue_sim.workloads import weibull_generator, parse_mustang, normalize_trace
 import itertools
 
 # One possible modification is to use a different distribution for job sizes or and/or interarrival times.
@@ -57,12 +57,12 @@ class Queues(Simulation):
         # Generatore di workload, in modo che basti chiamare la funzione generica che è stat specificata dal costruttore della lista
 
         if workload == "weibull":
-            self.arrival_gen = workloads.weibull_generator(arrival_shape, 1.0 / self.arrival_rate)
-            self.size_gen = workloads.weibull_generator(size_shape, 1.0 / self.mu)
+            self.arrival_gen = weibull_generator(arrival_shape, 1.0 / self.arrival_rate)
+            self.size_gen = weibull_generator(size_shape, 1.0 / self.mu)
 
         elif workload == "mustang":
-            trace = workloads.parse_mustang()
-            normalized_trace = workloads.normalize_trace(trace, self.arrival_rate, self.mu)
+            trace = parse_mustang()
+            normalized_trace = normalize_trace(trace, self.arrival_rate, self.mu)
 
             delays, sizes = zip(*normalized_trace)
             

@@ -5,6 +5,8 @@ import math
 import os
 import os.path
 import random
+import shutil
+import numpy as np
 from datetime import datetime
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
@@ -29,15 +31,17 @@ def parse_mustang(path=None):
 
     if path is None:
         path = MUSTANG_URL.split('/')[-1]
+        
     if not os.path.exists(path):
         with urlopen(MUSTANG_URL) as url, NamedTemporaryFile(delete=False) as tmp:
             print(f"Downloading Mustang dataset (temporary file: {tmp.name})...", end=' ', flush=True)
             tmp.write(url.read())
-            os.rename(tmp.name, path)
+            shutil.move(tmp.name, path)  # fix Errno 18 on WSL
         print("done.")
+    
+    valid_jobs = []
+    
     with gzip.open(path, 'rt', newline='') as f:
-        result = []
-        last_submit = None
         for row in csv.DictReader(f):
             if row['job_status'] != 'COMPLETED':
                 continue
@@ -46,9 +50,23 @@ def parse_mustang(path=None):
                 submit, start, end = (isoformat2ts(row[column]) for column in time_columns)
             except ValueError:  # some values have a missing `start_time` column. We ignore them.
                 continue
-            delay = submit - last_submit if last_submit is not None else 0
-            assert delay >= 0
-            result.append((delay, (end - start) * int(row['node_count'])))
+            
+            size = (end - start) * int(row['node_count'])
+            valid_jobs.append((submit, size))
+
+    valid_jobs.sort(key=lambda x: x[0])
+ 
+    result = []
+    last_submit = None
+    
+    for submit, size in valid_jobs:
+        delay = submit - last_submit if last_submit is not None else 0
+        assert delay >= 0
+
+        result.append((delay, size))
+
+        last_submit = submit
+ 
     print(f"{len(result):,} jobs parsed")
     return result
 
@@ -61,8 +79,8 @@ def normalize_trace(trace, lambd, mu=1):
     for delay, size in trace:
         delay_sum += delay
         size_sum += size
-    delay_factor = n * delay_sum / lambd
-    size_factor = n * size_sum / mu
+    delay_factor = n / (lambd * delay_sum) if delay_sum > 0 else 1.0
+    size_factor = n / (mu * size_sum) if size_sum > 0 else 1.0
     return [(delay * delay_factor, size * size_factor) for delay, size in trace]
 
 

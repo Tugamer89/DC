@@ -6,7 +6,6 @@ import os
 import os.path
 import random
 import shutil
-import numpy as np
 from datetime import datetime
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen

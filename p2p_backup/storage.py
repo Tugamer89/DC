@@ -6,7 +6,6 @@ import logging
 import random
 from dataclasses import dataclass
 from random import expovariate, shuffle
-from typing import Optional, List
 
 # the humanfriendly library (https://humanfriendly.readthedocs.io/en/latest/) lets us pass parameters in human-readable
 # format (e.g., "500 KiB" or "5 days"). You can safely remove this if you don't want to install it on your system, but
@@ -14,7 +13,7 @@ from typing import Optional, List
 # It should be trivial to install (e.g., apt install python3-humanfriendly or conda/pip install humanfriendly).
 from humanfriendly import format_timespan, parse_size, parse_timespan
 
-from queue_sim.discrete_event_sim import Simulation, Event
+from queue_sim.discrete_event_sim import Event, Simulation
 
 
 def exp_rv(mean):
@@ -36,7 +35,7 @@ class Backup(Simulation):
 
     # type annotations for `Node` are strings here to allow a forward declaration:
     # https://stackoverflow.com/questions/36193540/self-reference-or-forward-reference-of-type-annotations-in-python
-    def __init__(self, nodes: List['Node']):
+    def __init__(self, nodes: list['Node']):
         super().__init__()  # call the __init__ method of parent class
         self.nodes = nodes
 
@@ -128,14 +127,14 @@ class Node:
 
         # backed_up_blocks[block_id] is the peer we're storing that block on, or None if it's not backed up yet;
         # we start with no blocks backed up
-        self.backed_up_blocks: list[Optional[Node]] = [None] * self.n
+        self.backed_up_blocks: list[Node | None] = [None] * self.n
 
         # (owner -> block_id) mapping for remote blocks stored
         self.remote_blocks_held: dict[Node, int] = {}
 
         # current uploads and downloads, stored as a reference to the relative TransferComplete event
-        self.current_upload: Optional[TransferComplete] = None
-        self.current_download: Optional[TransferComplete] = None
+        self.current_upload: TransferComplete | None = None
+        self.current_download: TransferComplete | None = None
 
     def find_block_to_back_up(self):
         """Returns the block id of a block that needs backing up, or None if there are none."""

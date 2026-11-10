@@ -3,15 +3,13 @@
 import argparse
 import collections
 import csv
+import itertools
 import logging
 import sys
 from random import expovariate, sample, seed
 
 from queue_sim.discrete_event_sim import Event, Simulation
-
-# New imports
-from queue_sim.workloads import weibull_generator, parse_mustang, normalize_trace
-import itertools
+from queue_sim.workloads import normalize_trace, parse_mustang, weibull_generator
 
 # One possible modification is to use a different distribution for job sizes or and/or interarrival times.
 # Weibull distributions (https://en.wikipedia.org/wiki/Weibull_distribution) are a generalization of the
@@ -152,7 +150,7 @@ class Arrival(Event):
                 sim.running[chosen_server] = self.id
                 sim.schedule_completion(self.id, chosen_server)
 
-        elif sim.running[chosen_server] is None:  # rr and sm 
+        elif sim.running[chosen_server] is None:  # rr and sm
             sim.running[chosen_server] = self.id
             sim.schedule_completion(self.id, chosen_server)
 

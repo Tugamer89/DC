@@ -3,7 +3,9 @@
 import argparse
 import collections
 import csv
+
 from matplotlib import pyplot as plt
+
 
 def read_csv(filename: str) -> dict[tuple[int, float], dict[int, float]]:
     """Read the CSV file and return a dictionary with the data."""
@@ -42,7 +44,7 @@ def plot(data: dict[tuple[int, float], dict[int, float]]):
             
             if (d, lambd) in data:
                 i_vals = sorted(data[(d, lambd)].keys())
-                frac_vals = [data[(d, lambd)][i] for i in i_vals]               
+                frac_vals = [data[(d, lambd)][i] for i in i_vals]
                 ax.plot(i_vals, frac_vals, linestyle=style, color=color, label=f"λ = {lambd}", linewidth=1.5)
             
         ax.set_xlabel('Queue length')

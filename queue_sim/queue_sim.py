@@ -3,6 +3,7 @@
 import argparse
 import collections
 import csv
+import heapq
 import itertools
 import logging
 import sys
@@ -39,7 +40,6 @@ class Queues(Simulation):
     def __init__(self, lambd, mu, n, d, lb, sched, workload, arrival_shape, size_shape):
         super().__init__()
         self.running = [None] * n  # if not None, the id of the running job (per queue)
-        self.queues = [collections.deque() for _ in range(n)]  # FIFO queues of the system
         # NOTE: we don't keep the running jobs in self.queues
         self.arrivals = {}  # dictionary mapping job id to arrival time
         self.completions = {}  # dictionary mapping job id to completion time
@@ -56,8 +56,18 @@ class Queues(Simulation):
         self.sched = sched
         self.rr_index = 0
 
+        self.job_sizes = {}
+        self.remaining_times = {}
+        self.run_versions = collections.defaultdict(int)
+        self.start_times = {}
+
+        # Factory per le code
+        queue_factory = list if self.sched in {"sjf", "srpt"} else collections.deque
+
         if self.lb == "scq":
-            self.central_queue = collections.deque()
+            self.central_queue = queue_factory() 
+        else:
+            self.queues = [queue_factory() for _ in range(n)]
 
         # Generatore di workload, in modo che basti chiamare la funzione generica che è stat specificata dal costruttore della lista
 
@@ -81,8 +91,6 @@ class Queues(Simulation):
             self.arrival_gen = lambda: expovariate(self.arrival_rate)
             self.size_gen = lambda: expovariate(self.mu)
 
-        # TODO aggiungere scheduling
-
         self.schedule(self.arrival_gen(), Arrival(0))  # schedule the first arrival
 
     def schedule_arrival(self, job_id):
@@ -102,7 +110,7 @@ class Queues(Simulation):
         # schedule the time of the completion event
         # check `schedule_arrival` for inspiration
         
-        self.schedule(self.size_gen(), Completion(job_id, queue_index))
+        self.schedule(self.remaining_times[job_id], Completion(job_id, queue_index, self.run_versions[job_id]))
 
     def queue_len(self, i):
         """Return the length of the i-th queue.
@@ -115,7 +123,7 @@ class Queues(Simulation):
         return (self.running[i] is not None) + len(self.queues[i])
 
 
-class Arrival(Event):
+class Arrival(Event):  # TODO da fare arrival del sched
     """Event representing the arrival of a new job."""
 
     def __init__(self, job_id):
@@ -163,11 +171,15 @@ class Arrival(Event):
 class Completion(Event):
     """Job completion."""
 
-    def __init__(self, job_id, queue_index):
+    def __init__(self, job_id, queue_index, run_version=0):
         self.job_id = job_id  # currently unused, might be useful when extending
         self.queue_index = queue_index
+        self.run_version = run_version
 
     def process(self, sim: Queues):
+        if sim.sched == "srpt" and sim.run_versions[self.job_id] != self.run_version:
+            return  # If the version doesn't match this isn't the true completion
+
         queue_index = self.queue_index
         assert sim.running[queue_index] == self.job_id  # the job must be the one running
         sim.completions[self.job_id] = sim.t
@@ -175,7 +187,10 @@ class Completion(Event):
         queue = sim.central_queue if sim.lb == "scq" else sim.queues[queue_index]
         
         if queue:  # queue is not empty
-            sim.running[queue_index] = new_job_id = queue.popleft()  # assign the first job in the queue
+            new_job_id = heapq.heappop(queue)[1] if sim.sched in {"sjf", "srpt"} else queue.popleft()  # use the correct function to schedule the next job 
+            sim.running[queue_index] = new_job_id
+            sim.start_times[new_job_id] = sim.t
+            sim.run_versions[new_job_id] += 1
             sim.schedule_completion(new_job_id, queue_index)  # schedule its completion
         else:
             sim.running[queue_index] = None  # no job is running on the queue

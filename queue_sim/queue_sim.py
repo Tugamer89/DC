@@ -26,7 +26,7 @@ from queue_sim.workloads import normalize_trace, parse_mustang, weibull_generato
 
 
 # columns saved in the CSV file
-CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w']
+CSV_COLUMNS = ['lambd', 'mu', 'max_t', 'n', 'd', 'w']  # TODO: add 'lb', 'sched' and 'workload' for graphs
 
 
 class Queues(Simulation):

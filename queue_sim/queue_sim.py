@@ -172,34 +172,28 @@ class Arrival(Event):
         sim.remaining_times[self.id] = job_size
 
         chosen_server = sim.select_server()
+        target_queue = sim.central_queue if sim.lb == "scq" else sim.queues[chosen_server]
 
-        # Single Central Queue with all servers busy
-        if chosen_server is None:
-            sim.enqueue_job(sim.central_queue, self.id, job_size)
-    
-        # Chosen server is idle
-        elif sim.running[chosen_server] is None:
+        # Chosen server is idle -> start immediately
+        if chosen_server is not None and sim.running[chosen_server] is None:
             sim.start_job(self.id, chosen_server)
+            
+        # Chosen server is busy -> check for SRPT preemption
+        elif sim.sched == "srpt" and chosen_server is not None:
+            running_job = sim.running[chosen_server]
+            elapsed = sim.t - sim.start_times[running_job]
+            true_remaining = sim.remaining_times[running_job] - elapsed
 
-        # Chose server is busy
-        else:
-            target_queue = sim.queues[chosen_server]
-            if sim.sched == "srpt":
-                running_job = sim.running[chosen_server]
-                elapsed = sim.t - sim.start_times[running_job]
-                true_remaining = sim.remaining_times[running_job] - elapsed
-    
-                if job_size < true_remaining:
-                    # Preempt the currently running job and push it back to the queue
-                    sim.remaining_times[running_job] = true_remaining
-                    sim.run_versions[running_job] += 1
-                    sim.enqueue_job(target_queue, running_job, true_remaining)
-                    sim.start_job(self.id, chosen_server)
-                else:
-                    sim.enqueue_job(target_queue, self.id, job_size)
-    
-            else:
-                sim.enqueue_job(target_queue, self.id, job_size)
+            if job_size < true_remaining:
+                # Preempt the currently running job and push it back to the queue
+                sim.remaining_times[running_job] = true_remaining
+                sim.run_versions[running_job] += 1
+                sim.enqueue_job(target_queue, running_job, true_remaining)
+                sim.start_job(self.id, chosen_server)
+
+        # Enqueue the arriving job if it was not started immediately
+        if chosen_server is None or sim.running[chosen_server] != self.id:
+            sim.enqueue_job(target_queue, self.id, job_size)
 
         sim.schedule_arrival(self.id + 1)
 

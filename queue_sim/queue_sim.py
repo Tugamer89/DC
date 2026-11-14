@@ -61,7 +61,7 @@ class Queues(Simulation):
         self.run_versions = collections.defaultdict(int)
         self.start_times = {}
 
-        # Factory per le code
+        # Use a min-heap for priority-based scheduling, or a deque for FIFO
         queue_factory = list if self.sched in {"sjf", "srpt"} else collections.deque
 
         if self.lb == "scq":
@@ -69,12 +69,10 @@ class Queues(Simulation):
         else:
             self.queues = [queue_factory() for _ in range(n)]
 
-        # Generatore di workload, in modo che basti chiamare la funzione generica che è stat specificata dal costruttore della lista
-
+        # Initialize arrival and job size generators based on the chosen workload
         if workload == "weibull":
             self.arrival_gen = weibull_generator(arrival_shape, 1.0 / self.arrival_rate)
             self.size_gen = weibull_generator(size_shape, 1.0 / self.mu)
-
         elif workload == "mustang":
             trace = parse_mustang()
             normalized_trace = normalize_trace(trace, self.arrival_rate, self.mu)
@@ -86,12 +84,48 @@ class Queues(Simulation):
             
             self.arrival_gen = lambda: next(delay_iter)
             self.size_gen = lambda: next(size_iter)
-
         else:
             self.arrival_gen = lambda: expovariate(self.arrival_rate)
             self.size_gen = lambda: expovariate(self.mu)
 
         self.schedule(self.arrival_gen(), Arrival(0))  # schedule the first arrival
+
+    def select_server(self):
+        """Select a target server according to the load balacing policy.
+        
+        Returns the server index, or None if using a central queue and all servers are busy."""
+        
+        if self.lb == "scq":
+            return next((i for i, job in enumerate(self.running) if job is None), None)
+        
+        if self.lb == "rr":
+            server = self.rr_index
+            self.rr_index = (self.rr_index + 1) % self.n
+            return server
+        
+        # Default: "sm"
+        sampled_queues = sample(range(self.n), self.d)
+        return min(sampled_queues, key=self.queue_len)
+        
+    def start_job(self, job_id, server_index):
+        """Assing a job to an idle server and schedule its completion."""
+        self.running[server_index] = job_id
+        self.start_times[job_id] = self.t
+        self.run_versions[job_id] += 1  # TODO: check if it's necessary
+        self.schedule_completion(job_id, server_index)
+
+    def enqueue_job(self, queue, job_id, priority):
+        """Insert a job into a waiting queue according to the scheduling policy."""
+        if self.sched in {"sjf", "srpt"}:
+            heapq.heappush(queue, (priority, job_id))
+        else:
+            queue.append(job_id)
+
+    def dequeue_job(self, queue):
+        """Extract the next job to run from a waiting queue."""
+        if self.sched in {"sjf", "srpt"}:
+            return heapq.heappop(queue)[1]
+        return queue.popleft()
 
     def schedule_arrival(self, job_id):
         """Schedule the arrival of a new job."""
@@ -113,7 +147,7 @@ class Queues(Simulation):
         self.schedule(self.remaining_times[job_id], Completion(job_id, queue_index, self.run_versions[job_id]))
 
     def queue_len(self, i):
-        """Return the length of the i-th queue.
+        """Returns the length of the i-th queue.
         
         Notice that the currently running job is counted even if it is not in self.queues[i]."""
 
@@ -132,66 +166,40 @@ class Arrival(Event):
     def process(self, sim: Queues):
         sim.arrivals[self.id] = sim.t  # set the arrival time of the job
 
-        # Choosing server
-
-        chosen_server = None
-
-        if sim.lb == "scq":
-            idle_servers = [i for i in range(sim.n) if sim.running[i] is None]
-            if idle_servers:
-                chosen_server = idle_servers[0]
-
-        elif sim.lb == "rr":
-            chosen_server = sim.rr_index
-            sim.rr_index = (sim.rr_index + 1) % sim.n
-
-        else:  # sm
-            sample_queues = sample(range(sim.n), sim.d)  # sample the id of d queues at random
-            chosen_server = min(sample_queues, key=sim.queue_len)  # shortest queue among the sampled ones
-
+        # Generate job size
         job_size = sim.size_gen()
         sim.job_sizes[self.id] = job_size
         sim.remaining_times[self.id] = job_size
 
-        # Forwarding job to the chosen server
+        chosen_server = sim.select_server()
 
-        if sim.lb == "scq":
-            if chosen_server is None:
-                if sim.sched in {"sjf", "srpt"}:
-                    heapq.heappush(sim.central_queue, (job_size, self.id))
+        # Single Central Queue with all servers busy
+        if chosen_server is None:
+            sim.enqueue_job(sim.central_queue, self.id, job_size)
+    
+        # Chosen server is idle
+        elif sim.running[chosen_server] is None:
+            sim.start_job(self.id, chosen_server)
+
+        # Chose server is busy
+        else:
+            target_queue = sim.queues[chosen_server]
+            if sim.sched == "srpt":
+                running_job = sim.running[chosen_server]
+                elapsed = sim.t - sim.start_times[running_job]
+                true_remaining = sim.remaining_times[running_job] - elapsed
+    
+                if job_size < true_remaining:
+                    # Preempt the currently running job and push it back to the queue
+                    sim.remaining_times[running_job] = true_remaining
+                    sim.run_versions[running_job] += 1
+                    sim.enqueue_job(target_queue, running_job, true_remaining)
+                    sim.start_job(self.id, chosen_server)
                 else:
-                    sim.central_queue.append(self.id)
+                    sim.enqueue_job(target_queue, self.id, job_size)
+    
             else:
-                sim.running[chosen_server] = self.id
-                sim.start_times[self.id] = sim.t
-                sim.schedule_completion(self.id, chosen_server)
-
-        elif sim.running[chosen_server] is None:  # rr & sm with idle server
-            sim.running[chosen_server] = self.id
-            sim.start_times[self.id] = sim.t
-            sim.schedule_completion(self.id, chosen_server)
-
-        elif sim.sched == "srpt":  # rr & sm with srpt
-            running_job = sim.running[chosen_server]
-            elapsed = sim.t - sim.start_times[running_job]
-            true_remaining = sim.remaining_times[running_job] - elapsed
-            
-            if job_size < true_remaining:  # Preemption
-                sim.remaining_times[running_job] = true_remaining
-                heapq.heappush(sim.queues[chosen_server], (true_remaining, running_job))
-                sim.run_versions[running_job] += 1
-                
-                sim.running[chosen_server] = self.id
-                sim.start_times[self.id] = sim.t
-                sim.schedule_completion(self.id, chosen_server)
-            else:
-                heapq.heappush(sim.queues[chosen_server], (job_size, self.id))
-            
-        elif sim.sched == "sjf":  # rr & sm with sjf
-            heapq.heappush(sim.queues[chosen_server], (job_size, self.id))
-        
-        else:  # rr & sm with fifo
-            sim.queues[chosen_server].append(self.id)
+                sim.enqueue_job(target_queue, self.id, job_size)
 
         sim.schedule_arrival(self.id + 1)
 
@@ -205,8 +213,9 @@ class Completion(Event):
         self.run_version = run_version
 
     def process(self, sim: Queues):
+        # Ignore stale completion events caused by SRPT preemtpion
         if sim.sched == "srpt" and sim.run_versions[self.job_id] != self.run_version:
-            return  # If the version doesn't match this isn't the true completion
+            return
 
         queue_index = self.queue_index
         assert sim.running[queue_index] == self.job_id  # the job must be the one running
@@ -215,11 +224,8 @@ class Completion(Event):
         queue = sim.central_queue if sim.lb == "scq" else sim.queues[queue_index]
         
         if queue:  # queue is not empty
-            new_job_id = heapq.heappop(queue)[1] if sim.sched in {"sjf", "srpt"} else queue.popleft()  # use the correct function to schedule the next job
-            sim.running[queue_index] = new_job_id
-            sim.start_times[new_job_id] = sim.t
-            sim.run_versions[new_job_id] += 1
-            sim.schedule_completion(new_job_id, queue_index)  # schedule its completion
+            next_job_id = sim.dequeue_job(queue)
+            sim.start_job(next_job_id, queue_index)
         else:
             sim.running[queue_index] = None  # no job is running on the queue
 
@@ -252,13 +258,13 @@ def main():
     parser.add_argument("--seed", help="random seed")
     parser.add_argument("--verbose", action='store_true')
     parser.add_argument("--csv-qlen", help="CSV file in which to store queue lengths")
-    parser.add_argument("--warmup", type=float, default=10_000, help="Warm-up time before start sampling queues lengths")
-    parser.add_argument("--monitor-interval", type=int, default=1, help="Interval between queue length samples")
-    parser.add_argument("--lb", choices=["sm", "scq", "rr"], default="sm", help="Load balancing policy: Supermarket, Single Central Queue, Round Robin")
-    parser.add_argument("--sched", choices=["fifo", "sjf", "srpt"], default="fifo", help="Scheduling policy: First In First Out, Shortest Job First, Shortest Remaining Processing Time")
-    parser.add_argument("--workload", choices=["exp", "weibull", "mustang"], default="exp", help="Workload type")
-    parser.add_argument("--arrival-shape", type=float, default=None, help="Shape of the Weibull distribution for arrival rate")
-    parser.add_argument("--size-shape", type=float, default=None, help="Shape of the Weibull distribution for size of the jobs")
+    parser.add_argument("--warmup", type=float, default=10_000, help="warm-up time before start sampling queues lengths")
+    parser.add_argument("--monitor-interval", type=int, default=1, help="interval between queue length samples")
+    parser.add_argument("--lb", choices=["sm", "scq", "rr"], default="sm", help="load balancing policy: Supermarket, Single Central Queue, Round Robin")
+    parser.add_argument("--sched", choices=["fifo", "sjf", "srpt"], default="fifo", help="scheduling policy: First In First Out, Shortest Job First, Shortest Remaining Processing Time")
+    parser.add_argument("--workload", choices=["exp", "weibull", "mustang"], default="exp", help="workload type")
+    parser.add_argument("--arrival-shape", type=float, default=None, help="shape of the Weibull distribution for arrival rate")
+    parser.add_argument("--size-shape", type=float, default=None, help="shape of the Weibull distribution for job sizes")
     args = parser.parse_args()
 
     params = [getattr(args, column) for column in CSV_COLUMNS[:-1]]

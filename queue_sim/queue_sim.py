@@ -65,7 +65,7 @@ class Queues(Simulation):
         queue_factory = list if self.sched in {"sjf", "srpt"} else collections.deque
 
         if self.lb == "scq":
-            self.central_queue = queue_factory() 
+            self.central_queue = queue_factory()
         else:
             self.queues = [queue_factory() for _ in range(n)]
 
@@ -166,13 +166,31 @@ class Arrival(Event):
                 sim.start_times[self.id] = sim.t
                 sim.schedule_completion(self.id, chosen_server)
 
-        elif sim.running[chosen_server] is None:  # rr and sm
+        elif sim.running[chosen_server] is None:  # rr & sm with idle server
             sim.running[chosen_server] = self.id
             sim.start_times[self.id] = sim.t
             sim.schedule_completion(self.id, chosen_server)
 
-        else:  
-            # TODO gestire srpt e sjf
+        elif sim.sched == "srpt":  # rr & sm with srpt
+            running_job = sim.running[chosen_server]
+            elapsed = sim.t - sim.start_times[running_job]
+            true_remaining = sim.remaining_times[running_job] - elapsed
+            
+            if job_size < true_remaining:  # Preemption
+                sim.remaining_times[running_job] = true_remaining
+                heapq.heappush(sim.queues[chosen_server], (true_remaining, running_job))
+                sim.run_versions[running_job] += 1
+                
+                sim.running[chosen_server] = self.id
+                sim.start_times[self.id] = sim.t
+                sim.schedule_completion(self.id, chosen_server)
+            else:
+                heapq.heappush(sim.queues[chosen_server], (job_size, self.id))
+            
+        elif sim.sched == "sjf":  # rr & sm with sjf
+            heapq.heappush(sim.queues[chosen_server], (job_size, self.id))
+        
+        else:  # rr & sm with fifo
             sim.queues[chosen_server].append(self.id)
 
         sim.schedule_arrival(self.id + 1)
@@ -197,7 +215,7 @@ class Completion(Event):
         queue = sim.central_queue if sim.lb == "scq" else sim.queues[queue_index]
         
         if queue:  # queue is not empty
-            new_job_id = heapq.heappop(queue)[1] if sim.sched in {"sjf", "srpt"} else queue.popleft()  # use the correct function to schedule the next job 
+            new_job_id = heapq.heappop(queue)[1] if sim.sched in {"sjf", "srpt"} else queue.popleft()  # use the correct function to schedule the next job
             sim.running[queue_index] = new_job_id
             sim.start_times[new_job_id] = sim.t
             sim.run_versions[new_job_id] += 1

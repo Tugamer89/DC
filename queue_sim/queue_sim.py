@@ -123,7 +123,7 @@ class Queues(Simulation):
         return (self.running[i] is not None) + len(self.queues[i])
 
 
-class Arrival(Event):  # TODO da fare arrival del sched
+class Arrival(Event):
     """Event representing the arrival of a new job."""
 
     def __init__(self, job_id):
@@ -149,20 +149,30 @@ class Arrival(Event):  # TODO da fare arrival del sched
             sample_queues = sample(range(sim.n), sim.d)  # sample the id of d queues at random
             chosen_server = min(sample_queues, key=sim.queue_len)  # shortest queue among the sampled ones
 
+        job_size = sim.size_gen()
+        sim.job_sizes[self.id] = job_size
+        sim.remaining_times[self.id] = job_size
+
         # Forwarding job to the chosen server
 
         if sim.lb == "scq":
             if chosen_server is None:
-                sim.central_queue.append(self.id)
+                if sim.sched in {"sjf", "srpt"}:
+                    heapq.heappush(sim.central_queue, (job_size, self.id))
+                else:
+                    sim.central_queue.append(self.id)
             else:
                 sim.running[chosen_server] = self.id
+                sim.start_times[self.id] = sim.t
                 sim.schedule_completion(self.id, chosen_server)
 
         elif sim.running[chosen_server] is None:  # rr and sm
             sim.running[chosen_server] = self.id
+            sim.start_times[self.id] = sim.t
             sim.schedule_completion(self.id, chosen_server)
 
-        else:
+        else:  
+            # TODO gestire srpt e sjf
             sim.queues[chosen_server].append(self.id)
 
         sim.schedule_arrival(self.id + 1)

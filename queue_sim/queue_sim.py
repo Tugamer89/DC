@@ -111,7 +111,6 @@ class Queues(Simulation):
         """Assing a job to an idle server and schedule its completion."""
         self.running[server_index] = job_id
         self.start_times[job_id] = self.t
-        self.run_versions[job_id] += 1  # TODO: check if it's necessary
         self.schedule_completion(job_id, server_index)
 
     def enqueue_job(self, queue, job_id, priority):

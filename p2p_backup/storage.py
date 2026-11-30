@@ -330,8 +330,9 @@ class Fail(Disconnection):
         node.failed = True
         node.local_blocks = [False] * node.n  # lose all local data
         # lose all remote data
-        for owner, block_id in node.remote_blocks_held.items():
-            owner.backed_up_blocks[block_id] = None
+        for owner, block_ids in node.remote_blocks_held.items():
+            for block_id in block_ids:
+                owner.backed_up_blocks[block_id].discard(node)
             if owner.online and owner.current_upload is None:
                 owner.schedule_next_upload(sim)  # this node may want to back up the missing block
         node.remote_blocks_held.clear()
@@ -364,9 +365,14 @@ class TransferComplete(Event):
         uploader.schedule_next_upload(sim)
         downloader.schedule_next_download(sim)
         for node in [uploader, downloader]:
-            sim.log_info(f"{node}: {sum(node.local_blocks)} local blocks, "
-                         f"{sum(peer is not None for peer in node.backed_up_blocks)} backed up blocks, "
-                         f"{len(node.remote_blocks_held)} remote blocks held")
+            distinct_backed_up = sum(1 for peers in node.backed_up_blocks if peers)
+            total_replicas = sum(len(peers) for peers in node.backed_up_blocks)
+            remote_held = sum(len(b_ids) for b_ids in node.remote_blocks_held.values())
+            sim.log_info(
+                f"{node}: {sum(node.local_blocks)}/{node.n} local blocks, "
+                f"{distinct_backed_up}/{node.n} distinct backed up ({total_replicas}/{node.n * node.copies} copies), "
+                f"{remote_held} remote blocks held"
+            )
 
     def update_block_state(self):
         """Needs to be specified by the subclasses, `BackupComplete` and `DownloadComplete`."""
@@ -379,8 +385,8 @@ class BlockBackupComplete(TransferComplete):
         owner, peer = self.uploader, self.downloader
         peer.free_space -= owner.block_size
         assert peer.free_space >= 0
-        owner.backed_up_blocks[self.block_id] = peer
-        peer.remote_blocks_held[owner] = self.block_id
+        owner.backed_up_blocks[self.block_id].add(peer)
+        peer.remote_blocks_held.setdefault(owner, set()).add(self.block_id)
 
 
 class BlockRestoreComplete(TransferComplete):
@@ -406,7 +412,7 @@ def main():
 
     # functions to parse every parameter of peer configuration
     parsing_functions = [
-        ('n', int), ('k', int),
+        ('n', int), ('k', int), ('copies', int),
         ('data_size', parse_size), ('storage_size', parse_size),
         ('upload_speed', parse_size), ('download_speed', parse_size),
         ('average_uptime', parse_timespan), ('average_downtime', parse_timespan),
@@ -414,7 +420,7 @@ def main():
         ('arrival_time', parse_timespan)
     ]
 
-    config = configparser.ConfigParser()
+    config = configparser.ConfigParser(defaults={'copies': '1'})
     config.read(args.config)
     nodes = []  # we build the list of nodes to pass to the Backup class
     for node_class in config.sections():

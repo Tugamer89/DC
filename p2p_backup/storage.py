@@ -90,6 +90,8 @@ class Node:
     n: int  # number of blocks in which the data is encoded
     k: int  # number of blocks sufficient to recover the whole node's data
 
+    copies: int
+
     data_size: int  # amount of data to back up (in bytes)
     storage_size: int  # storage space devoted to storing remote data (in bytes)
 
@@ -107,6 +109,8 @@ class Node:
     def __post_init__(self):
         """Compute other data dependent on config values and set up initial state."""
 
+        assert self.copies >= 1, "Copies must be at least one"
+
         # whether this node is online. All nodes start offline.
         self.online: bool = False
 
@@ -114,7 +118,7 @@ class Node:
         self.failed: bool = False
 
         # size of each block
-        self.block_size: int = self.data_size // self.k if self.k > 0 else 0
+        self.block_size: int = self.data_size // self.n if self.n > 0 else 0
 
         # amount of free space for others' data -- note we always leave enough space for our n blocks
         self.free_space: int = self.storage_size - self.block_size * self.n
@@ -127,10 +131,10 @@ class Node:
 
         # backed_up_blocks[block_id] is the peer we're storing that block on, or None if it's not backed up yet;
         # we start with no blocks backed up
-        self.backed_up_blocks: list[Node | None] = [None] * self.n
+        self.backed_up_blocks: list[set[Node]] = [set() for _ in range(self.n)]
 
         # (owner -> block_id) mapping for remote blocks stored
-        self.remote_blocks_held: dict[Node, int] = {}
+        self.remote_blocks_held: dict[Node, set[int]] = {}
 
         # current uploads and downloads, stored as a reference to the relative TransferComplete event
         self.current_upload: TransferComplete | None = None
@@ -141,10 +145,13 @@ class Node:
 
         # find a block that we have locally but not remotely
         # check `enumerate` and `zip`at https://docs.python.org/3/library/functions.html
-        for block_id, (held_locally, peer) in enumerate(zip(self.local_blocks, self.backed_up_blocks)):
-            if held_locally and peer is None:
-                return block_id
-        return None
+        candidates = [
+            (len(peers), block_id)
+            for block_id, (held_locally, peers) in enumerate(zip(self.local_blocks, self.backed_up_blocks))
+            if held_locally and len(peers) < self.copies
+        ]
+
+        return min(candidates)[1] if candidates else None
 
     def schedule_next_upload(self, sim: Backup):
         """Schedule the next upload, if any."""
@@ -155,26 +162,35 @@ class Node:
             return
 
         # first find if we have a backup that a remote node needs
-        for peer, block_id in shuffled(self.remote_blocks_held.items()):
+        for peer, block_ids in shuffled(self.remote_blocks_held.items()):
             # if the block is not present locally and the peer is online and not downloading anything currently, then
             # schedule the restore from self to peer of block_id
-            if peer.online and peer.current_download is None and not peer.local_blocks[block_id]:
-                sim.schedule_transfer(self, peer, block_id, True)
-                return  # we have found our upload, we stop
+            if peer.online and peer.current_download is None:
+                missing_blocks = [
+                    b_id for b_id in block_ids if not peer.local_blocks[b_id]
+                ]
+                if missing_blocks:
+                    sim.schedule_transfer(self, peer, random.choice(missing_blocks), True)
+                    return  # we have found our upload, we stop
 
         # try to back up a block on a locally held remote node
         block_id = self.find_block_to_back_up()
         if block_id is None:
             return
         # sim.log_info(f"{self} is looking for somebody to back up block {block_id}")
-        remote_owners = set(node for node in self.backed_up_blocks if node is not None)  # nodes having one block
-        for peer in shuffled(sim.nodes):
-            # if the peer is not self, is online, is not among the remote owners, has enough space and is not
-            # downloading anything currently, schedule the backup of block_id from self to peer
-            if (peer is not self and peer.online and peer not in remote_owners and peer.current_download is None
-                    and peer.free_space >= self.block_size):
-                sim.schedule_transfer(self, peer, block_id, False)
-                return
+
+        eligible_peers = [
+            peer for peer in shuffled(sim.nodes)
+            if peer is not self 
+            and peer.online 
+            and peer not in self.backed_up_blocks[block_id] 
+            and peer.current_download is None 
+            and peer.free_space >= self.block_size
+        ]
+        # prefer the peer that holds fewer blocks of self
+        eligible_peers.sort(key = lambda p: len(p.remote_blocks_held.get(self, ())))
+        if eligible_peers:
+            sim.schedule_transfer(self, eligible_peers[0], block_id, False)
 
     def schedule_next_download(self, sim: Backup):
         """Schedule the next download, if any."""
@@ -187,19 +203,36 @@ class Node:
             return
 
         # first find if we have a missing block to restore
-        for block_id, (held_locally, peer) in shuffled(enumerate(zip(self.local_blocks, self.backed_up_blocks))):
-            if not held_locally and peer is not None and peer.online and peer.current_upload is None:
-                sim.schedule_transfer(peer, self, block_id, True)
-                return  # we are done in this case
+        for block_id, (held_locally, peers) in shuffled(enumerate(zip(self.local_blocks, self.backed_up_blocks))):
+            if not held_locally and peers:
+                available_peers = [
+                    p for p in peers
+                    if p.online and p.current_upload is None
+                ]
+                if available_peers:
+                    sim.schedule_transfer(random.choice(available_peers), self, block_id, True)
+                    return  # we are done in this case
 
         # try to back up a block for a remote node
-        for peer in shuffled(sim.nodes):
-            if (peer is not self and peer.online and peer.current_upload is None and peer not in self.backed_up_blocks
-                    and self.free_space >= peer.block_size):
-                block_id = peer.find_block_to_back_up()
-                if block_id is not None:
-                    sim.schedule_transfer(peer, self, block_id, False)
-                    return
+        eligible_uploaders = [
+            peer for peer in shuffled(sim.nodes)
+            if peer is not self
+            and peer.online
+            and peer.current_upload is None
+            and self.free_space >= peer.block_size
+        ]
+        eligible_uploaders.sort(key = lambda p: len(self.remote_blocks_held.get(p, ())))
+
+        for peer in eligible_uploaders:
+            candidate_blocks = [
+                (len(holders), b_id)
+                for b_id, (held_locally, holders) in enumerate(zip(peer.local_blocks, peer.backed_up_blocks))
+                if held_locally and len(holders) < peer.copies and self not in holders
+            ]
+
+            if candidate_blocks:
+                sim.schedule_transfer(peer, self, min(candidate_blocks)[1], False)
+                return
 
     def __hash__(self):
         """Function that allows us to have `Node`s as dictionary keys or set items.

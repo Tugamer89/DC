@@ -295,8 +295,6 @@ def main():
     W = ((sum(completions.values()) - sum(sim.arrivals[job_id] for job_id in completions))
          / len(completions))
     print(f"Average time spent in the system: {W}")
-    if args.mu == 1 and args.lambd != 1:
-        print(f"Theoretical expectation for random server choice (d=1): {1 / (1 - args.lambd)}")
 
     if args.csv is not None:
         with open(args.csv, 'a', newline='') as f:

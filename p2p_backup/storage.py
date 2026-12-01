@@ -2,6 +2,7 @@
 
 import argparse
 import configparser
+import csv
 import logging
 import random
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from random import expovariate, shuffle
 from humanfriendly import format_timespan, parse_size, parse_timespan
 
 from queue_sim.discrete_event_sim import Event, Simulation
+
+CSV_COLUMNS = []
 
 
 def exp_rv(mean):
@@ -38,6 +41,19 @@ class Backup(Simulation):
     def __init__(self, nodes: list['Node']):
         super().__init__()  # call the __init__ method of parent class
         self.nodes = nodes
+        self.total_data_bytes: int = sum(n.data_size for n in nodes)
+        self.total_backup_bytes: int = sum(n.data_size * n.copies for n in nodes)
+        self.total_upload_speed: float = sum(n.upload_speed for n in nodes)
+        self.total_download_speed: float = sum(n.download_speed for n in nodes)
+
+        self.permanently_lost_nodes: int = 0
+        self.permanently_lost_bytes: int = 0
+        # TODO verificare correttezza del tipo
+        self.backup_bytes: float = 0.0
+        self.restored_bytes: float = 0.0
+        self.wasted_bytes: float = 0.0
+        
+        self.first_backup_time: float | None = None
 
         # we add to the event queue the first event of each node going online and of failing
         for node in nodes:
@@ -59,14 +75,30 @@ class Backup(Simulation):
         speed = min(uploader.upload_speed, downloader.download_speed)  # we take the slowest between the two
         delay = block_size / speed
         if restore:
-            event = BlockRestoreComplete(uploader, downloader, block_id)
+            event = BlockRestoreComplete(uploader, downloader, block_id, speed, self.t)
         else:
-            event = BlockBackupComplete(uploader, downloader, block_id)
+            event = BlockBackupComplete(uploader, downloader, block_id, speed, self.t)
         self.schedule(delay, event)
         uploader.current_upload = downloader.current_download = event
 
         # self.log_info(f"scheduled {event.__class__.__name__} from {uploader} to {downloader}"
         #               f" in {format_timespan(delay)}")
+
+    def check_perm_data_loss(self, node: "Node"):
+        if node.n == 0 or node.data_lost:
+            return
+
+        recoverable_blocks = sum(
+            1 for i in range(node.n) 
+            if node.local_blocks[i] 
+            or len(node.backed_up_blocks[i]) > 0
+        )
+
+        if recoverable_blocks < node.k:
+            node.data_lost = True
+            self.permanently_lost_nodes += 1
+            self.permanently_lost_bytes += node.data_size
+            self.log_info(f"PERMANENT DATA LOSS on node {node}: {recoverable_blocks} / {node.k} blocks recoverable")
 
     def log_info(self, msg):
         """Override method to get human-friendly logging for time."""
@@ -139,6 +171,8 @@ class Node:
         # current uploads and downloads, stored as a reference to the relative TransferComplete event
         self.current_upload: TransferComplete | None = None
         self.current_download: TransferComplete | None = None
+
+        self.data_lost: bool = False
 
     def find_block_to_back_up(self):
         """Returns the block id of a block that needs backing up, or None if there are none."""
@@ -291,18 +325,22 @@ class Disconnection(NodeEvent):
         """Must be implemented by subclasses."""
         raise NotImplementedError
 
-    def disconnect(self):
+    def disconnect(self, sim: Backup):
         node = self.node
         node.online = False
         # cancel current upload and download
         # retrieve the nodes we're uploading and downloading to and set their current downloads and uploads to None
         current_upload, current_download = node.current_upload, node.current_download
         if current_upload is not None:
-            current_upload.canceled = True
+            if not current_upload.canceled:
+                sim.wasted_bytes += current_upload.speed * (sim.t - current_upload.start_time)
+                current_upload.canceled = True
             current_upload.downloader.current_download = None
             node.current_upload = None
         if current_download is not None:
-            current_download.canceled = True
+            if not current_download.canceled:
+                sim.wasted_bytes += current_download.speed * (sim.t - current_download.start_time)
+                current_download.canceled = True
             current_download.uploader.current_upload = None
             node.current_download = None
 
@@ -329,12 +367,17 @@ class Fail(Disconnection):
         node = self.node
         node.failed = True
         node.local_blocks = [False] * node.n  # lose all local data
+        sim.check_perm_data_loss(node)
         # lose all remote data
         for owner, block_ids in node.remote_blocks_held.items():
             for block_id in block_ids:
                 owner.backed_up_blocks[block_id].discard(node)
+            
+            sim.check_perm_data_loss(owner)
+            
             if owner.online and owner.current_upload is None:
                 owner.schedule_next_upload(sim)  # this node may want to back up the missing block
+        
         node.remote_blocks_held.clear()
         node.free_space = node.storage_size - node.block_size * node.n
         # schedule the next online and recover events
@@ -349,6 +392,9 @@ class TransferComplete(Event):
     uploader: Node
     downloader: Node
     block_id: int
+    block_size: int
+    speed: float
+    start_time: float
     canceled: bool = False
 
     def __post_init__(self):
@@ -381,12 +427,13 @@ class TransferComplete(Event):
 
 class BlockBackupComplete(TransferComplete):
 
-    def update_block_state(self):
+    def update_block_state(self, sim: Backup):
         owner, peer = self.uploader, self.downloader
         peer.free_space -= owner.block_size
         assert peer.free_space >= 0
         owner.backed_up_blocks[self.block_id].add(peer)
         peer.remote_blocks_held.setdefault(owner, set()).add(self.block_id)
+        sim.backup_bytes += self.block_size
 
 
 class BlockRestoreComplete(TransferComplete):
@@ -396,13 +443,20 @@ class BlockRestoreComplete(TransferComplete):
         if sum(owner.local_blocks) == owner.k:  # we have exactly k local blocks, we have all of them then
             owner.local_blocks = [True] * owner.n
 
-
+class MonitorBackup(Event):
+    def __init__(self, interval: float, csv_writer: csv.Writer):
+        self.interval = interval
+        self.csv_writer = csv_writer
+        
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", help="configuration file")
     parser.add_argument("--max-t", default="100 years")
     parser.add_argument("--seed", help="random seed")
     parser.add_argument("--verbose", action='store_true')
+    parser.add_argument('--csv', help="CSV file in which to store periodic metrics")
+    parser.add_argument("--monitor-interval", default="1 week", help="interval between metric samples")
+    parser.add_argument("--warmup", default="0 seconds", help="warm-up time before starting to sample metrics")
     args = parser.parse_args()
 
     if args.seed:
@@ -429,9 +483,27 @@ def main():
         cfg = [parse(class_config[name]) for name, parse in parsing_functions]
         # the `callable(p1, p2, *args)` idiom is equivalent to `callable(p1, p2, args[0], args[1], ...)
         nodes.extend(Node(f"{node_class}-{i}", *cfg) for i in range(class_config.getint('number')))
+
+    max_t = parse_timespan(args.max_t)
+    monitor_interval = parse_timespan(args.monitor_interval)
+    warmup = parse_timespan(args.warmup)
+
     sim = Backup(nodes)
-    sim.run(parse_timespan(args.max_t))
+    csv_file = None
+    if args.csv:
+        csv_file = open(args.csv, 'w', newline='')
+        writer = csv.writer(csv_file)
+        writer.writerow(CSV_COLUMNS)
+        sim.schedule(warmup, MonitorBackup(monitor_interval, writer))
+
+    try:
+        sim.run(max_t)
+    finally:
+        if csv_file is not None:
+            csv_file.close()
+    
     sim.log_info("Simulation over")
+    # TODO: Final summary report
 
 
 if __name__ == '__main__':

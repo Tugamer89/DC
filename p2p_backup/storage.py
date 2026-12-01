@@ -360,7 +360,8 @@ class Offline(Disconnection):
 
 class Fail(Disconnection):
     """A node fails and loses all local data."""
-
+    
+    #TODO controllare se bisogna sottrarre sim.backup_bytes
     def process(self, sim: Backup):
         sim.log_info(f"{self.node} fails")
         self.disconnect()
@@ -383,6 +384,7 @@ class Fail(Disconnection):
         # schedule the next online and recover events
         recover_time = exp_rv(node.average_recover_time)
         sim.schedule(recover_time, Recover(node))
+        
 
 
 @dataclass
@@ -434,12 +436,14 @@ class BlockBackupComplete(TransferComplete):
         owner.backed_up_blocks[self.block_id].add(peer)
         peer.remote_blocks_held.setdefault(owner, set()).add(self.block_id)
         sim.backup_bytes += self.block_size
+        # TODO controllare il primo backup completo
 
 
 class BlockRestoreComplete(TransferComplete):
-    def update_block_state(self):
+    def update_block_state(self, sim: Backup):
         owner = self.downloader
         owner.local_blocks[self.block_id] = True
+        sim.restore_bytes += self.block_size
         if sum(owner.local_blocks) == owner.k:  # we have exactly k local blocks, we have all of them then
             owner.local_blocks = [True] * owner.n
 
@@ -447,6 +451,7 @@ class MonitorBackup(Event):
     def __init__(self, interval: float, csv_writer: csv.Writer):
         self.interval = interval
         self.csv_writer = csv_writer
+    # TODO
         
 def main():
     parser = argparse.ArgumentParser()

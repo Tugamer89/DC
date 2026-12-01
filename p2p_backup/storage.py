@@ -118,7 +118,7 @@ class Node:
         self.failed: bool = False
 
         # size of each block
-        self.block_size: int = self.data_size // self.n if self.n > 0 else 0
+        self.block_size: int = self.data_size // self.k if self.k > 0 else 0
 
         # amount of free space for others' data -- note we always leave enough space for our n blocks
         self.free_space: int = self.storage_size - self.block_size * self.n

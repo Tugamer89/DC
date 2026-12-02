@@ -16,7 +16,17 @@ from humanfriendly import format_timespan, parse_size, parse_timespan
 
 from queue_sim.discrete_event_sim import Event, Simulation
 
-CSV_COLUMNS = []
+CSV_COLUMNS = [
+    "time",
+    "net_backup_pct",
+    "net_restore_pct",
+    "net_wasted_pct",
+    "net_idle_pct",
+    "backup_pct",
+    "backup_copies_pct", 
+    "lost_nodes",
+    "lost_bytes"
+]
 
 
 def exp_rv(mean):
@@ -44,16 +54,14 @@ class Backup(Simulation):
         self.total_data_bytes: int = sum(n.data_size for n in nodes)
         self.total_backup_bytes: int = sum(n.data_size * n.copies for n in nodes)
         self.total_upload_speed: float = sum(n.upload_speed for n in nodes)
-        self.total_download_speed: float = sum(n.download_speed for n in nodes)
 
         self.permanently_lost_nodes: int = 0
         self.permanently_lost_bytes: int = 0
-        # TODO verificare correttezza del tipo
         self.backup_bytes: float = 0.0
-        self.restored_bytes: float = 0.0
+        self.restore_bytes: float = 0.0
         self.wasted_bytes: float = 0.0
         
-        self.first_backup_time: float | None = None
+        self.startup_time: float | None = None
 
         # we add to the event queue the first event of each node going online and of failing
         for node in nodes:
@@ -173,6 +181,7 @@ class Node:
         self.current_download: TransferComplete | None = None
 
         self.data_lost: bool = False
+        self.first_backup_time: float | None = None
 
     def find_block_to_back_up(self):
         """Returns the block id of a block that needs backing up, or None if there are none."""
@@ -353,7 +362,7 @@ class Offline(Disconnection):
         if node.failed or not node.online:
             return
         assert node.online
-        self.disconnect()
+        self.disconnect(sim)
         # schedule the next online event
         sim.schedule(exp_rv(self.node.average_downtime), Online(node))
 
@@ -361,10 +370,9 @@ class Offline(Disconnection):
 class Fail(Disconnection):
     """A node fails and loses all local data."""
     
-    #TODO controllare se bisogna sottrarre sim.backup_bytes
     def process(self, sim: Backup):
         sim.log_info(f"{self.node} fails")
-        self.disconnect()
+        self.disconnect(sim)
         node = self.node
         node.failed = True
         node.local_blocks = [False] * node.n  # lose all local data
@@ -408,7 +416,7 @@ class TransferComplete(Event):
             return  # this transfer was canceled, so ignore this event
         uploader, downloader = self.uploader, self.downloader
         assert uploader.online and downloader.online
-        self.update_block_state()
+        self.update_block_state(sim)
         uploader.current_upload = downloader.current_download = None
         uploader.schedule_next_upload(sim)
         downloader.schedule_next_download(sim)
@@ -422,7 +430,7 @@ class TransferComplete(Event):
                 f"{remote_held} remote blocks held"
             )
 
-    def update_block_state(self):
+    def update_block_state(self, sim: Backup):
         """Needs to be specified by the subclasses, `BackupComplete` and `DownloadComplete`."""
         raise NotImplementedError
 
@@ -436,7 +444,15 @@ class BlockBackupComplete(TransferComplete):
         owner.backed_up_blocks[self.block_id].add(peer)
         peer.remote_blocks_held.setdefault(owner, set()).add(self.block_id)
         sim.backup_bytes += self.block_size
-        # TODO controllare il primo backup completo
+
+        if owner.first_backup_time is None and all(len(p) >= owner.copies for p in owner.backed_up_blocks):
+            owner.first_backup_time = sim.t
+            if sim.startup_time is None and all(
+                n.first_backup_time is not None for n in sim.nodes 
+                if n.n > 0 and n.data_size > 0
+            ):
+                sim.startup_time = sim.t
+                sim.log_info(f"Network startup time: {format_timespan(sim.t)}")
 
 
 class BlockRestoreComplete(TransferComplete):
@@ -449,10 +465,72 @@ class BlockRestoreComplete(TransferComplete):
 
 class MonitorBackup(Event):
     def __init__(self, interval: float, csv_writer: csv.Writer):
+        if interval == 0:
+            raise ValueError("MonitorBackup interval must be grater than 0")
         self.interval = interval
         self.csv_writer = csv_writer
-    # TODO
+        self.last_t: float | None = None
+        self.last_backup_bytes: float = 0.0
+        self.last_restore_bytes: float = 0.0
+        self.last_wasted_bytes: float = 0.0
+
+    # TODO: aggiungere metodo helper per calcolare i current
+
+    def process(self, sim: Backup):
+
+        active_transfers = {
+            t for n in sim.nodes if n.n > 0 and n.data_size > 0
+            for t in (n.current_upload, n.current_download) if t is not None
+        }
+
+        ongoing_backup = sum(
+            t.speed * (sim.t - t.start_time) 
+            for t in active_transfers 
+            if isinstance(t, BlockBackupComplete)
+        )
+
+        ongoing_restore = sum(
+            t.speed * (sim.t - t.start_time) 
+            for t in active_transfers 
+            if isinstance(t, BlockRestoreComplete)
+        )
+
+        cur_backup = sim.backup_bytes + ongoing_backup
+        cur_restore = sim.restore_bytes + ongoing_restore
+        cur_wasted = sim.wasted_bytes
+
+        if self.last_t is None:
+            self.last_t = sim.t
+            self.last_backup_bytes = cur_backup
+            self.last_restore_bytes = cur_restore
+            self.last_wasted_bytes = cur_wasted
+            sim.schedule(self.interval, self)
+            return
+
+        dt = sim.t - self.last_t
+
+        if sim.total_upload_speed > 0:
+            cap = sim.total_upload_speed * dt
+            net_backup_pct = 100.0 * (cur_backup - self.last_backup_bytes) / cap
+            net_restore_pct = 100.0 * (cur_restore - self.last_restore_bytes) / cap
+            net_wasted_pct = 100.0 * (cur_wasted - self.last_wasted_bytes) / cap
+        else:
+            net_backup_pct = net_restore_pct = net_wasted_pct = 0.0
         
+        net_idle_pct = max(0.0, 100.0 - net_backup_pct - net_restore_pct - net_wasted_pct)
+
+        # TODO: calcolare "backup_pct", "backup_copies_pct", 
+
+        # TODO: scrivere writer.writerow(...)
+
+        # TODO: verificare se si può evitare duplicazione
+        self.last_t = sim.t
+        self.last_backup_bytes = cur_backup
+        self.last_restore_bytes = cur_restore
+        self.last_wasted_bytes = cur_wasted
+        sim.schedule(self.interval, self)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", help="configuration file")

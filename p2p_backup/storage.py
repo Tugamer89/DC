@@ -51,6 +51,7 @@ class Backup(Simulation):
     def __init__(self, nodes: list['Node']):
         super().__init__()  # call the __init__ method of parent class
         self.nodes = nodes
+        # TODO: mettere i datanodes per evitare i controlli sui server/non server ovunque
         self.total_data_bytes: int = sum(n.data_size for n in nodes)
         self.total_backup_bytes: int = sum(n.data_size * n.copies for n in nodes)
         self.total_upload_speed: float = sum(n.upload_speed for n in nodes)
@@ -463,21 +464,24 @@ class BlockRestoreComplete(TransferComplete):
         if sum(owner.local_blocks) == owner.k:  # we have exactly k local blocks, we have all of them then
             owner.local_blocks = [True] * owner.n
 
+
+@dataclass(frozen=True)
+class TrafficSnapshot:
+    t: float
+    backup_bytes: float
+    restore_bytes: float
+    wasted_bytes: float
+
+
 class MonitorBackup(Event):
     def __init__(self, interval: float, csv_writer: csv.Writer):
         if interval == 0:
             raise ValueError("MonitorBackup interval must be grater than 0")
-        self.interval = interval
-        self.csv_writer = csv_writer
-        self.last_t: float | None = None
-        self.last_backup_bytes: float = 0.0
-        self.last_restore_bytes: float = 0.0
-        self.last_wasted_bytes: float = 0.0
+        self.interval: float = interval
+        self.csv_writer: csv.Writer = csv_writer
+        self.last_snapshot: TrafficSnapshot | None = None
 
-    # TODO: aggiungere metodo helper per calcolare i current
-
-    def process(self, sim: Backup):
-
+    def _take_snapshot(self, sim: Backup) -> TrafficSnapshot:
         active_transfers = {
             t for n in sim.nodes if n.n > 0 and n.data_size > 0
             for t in (n.current_upload, n.current_download) if t is not None
@@ -495,39 +499,67 @@ class MonitorBackup(Event):
             if isinstance(t, BlockRestoreComplete)
         )
 
-        cur_backup = sim.backup_bytes + ongoing_backup
-        cur_restore = sim.restore_bytes + ongoing_restore
-        cur_wasted = sim.wasted_bytes
+        return TrafficSnapshot(
+            sim.t,
+            sim.backup_bytes + ongoing_backup,
+            sim.restore_bytes + ongoing_restore,
+            sim.wasted_bytes,
+        )
 
-        if self.last_t is None:
-            self.last_t = sim.t
-            self.last_backup_bytes = cur_backup
-            self.last_restore_bytes = cur_restore
-            self.last_wasted_bytes = cur_wasted
-            sim.schedule(self.interval, self)
-            return
-
-        dt = sim.t - self.last_t
-
+    def _write_metrics(self, sim: Backup, prev: TrafficSnapshot, cur: TrafficSnapshot):
+        dt = cur.t - prev.t
+        
         if sim.total_upload_speed > 0:
             cap = sim.total_upload_speed * dt
-            net_backup_pct = 100.0 * (cur_backup - self.last_backup_bytes) / cap
-            net_restore_pct = 100.0 * (cur_restore - self.last_restore_bytes) / cap
-            net_wasted_pct = 100.0 * (cur_wasted - self.last_wasted_bytes) / cap
+            net_backup_pct = 100.0 * (cur.backup_bytes - prev.backup_bytes) / cap
+            net_restore_pct = 100.0 * (cur.restore_bytes - prev.restore_bytes) / cap
+            net_wasted_pct = 100.0 * (cur.wasted_bytes - prev.wasted_bytes) / cap
         else:
             net_backup_pct = net_restore_pct = net_wasted_pct = 0.0
         
         net_idle_pct = max(0.0, 100.0 - net_backup_pct - net_restore_pct - net_wasted_pct)
 
-        # TODO: calcolare "backup_pct", "backup_copies_pct", 
+        if sim.total_data_bytes > 0:
+            distinct_blocks_backup_bytes = sum(
+                n.block_size * sum(1 for peers in n.backed_up_blocks if peers) 
+                for n in sim.nodes 
+                if not n.data_lost 
+                and n.n > 0 
+                and n.data_size > 0  
+            )
 
-        # TODO: scrivere writer.writerow(...)
+            current_backup_bytes = sum(
+                n.block_size * sum(len(peers) for peers in n.backed_up_blocks) 
+                for n in sim.nodes 
+                if not n.data_lost 
+                and n.n > 0 
+                and n.data_size > 0 
+            )
 
-        # TODO: verificare se si può evitare duplicazione
-        self.last_t = sim.t
-        self.last_backup_bytes = cur_backup
-        self.last_restore_bytes = cur_restore
-        self.last_wasted_bytes = cur_wasted
+            backup_pct = 100.0 * distinct_blocks_backup_bytes / sim.total_data_bytes
+            backup_copies_pct = 100.0 * current_backup_bytes / sim.total_backup_bytes
+        else:
+            backup_copies_pct = backup_pct = 100.0
+        
+        self.csv_writer.writerow([
+            f"{cur.t:.2f}",
+            f"{net_backup_pct:.4f}",
+            f"{net_restore_pct:.4f}",
+            f"{net_wasted_pct:.4f}",
+            f"{net_idle_pct:.4f}",
+            f"{backup_pct:.4f}",
+            f"{backup_copies_pct:.4f}",
+            sim.permanently_lost_nodes,
+            sim.permanently_lost_bytes
+        ])
+
+    def process(self, sim: Backup):
+        current = self._take_snapshot(sim)
+
+        if self.last_snapshot is not None:
+            self._write_metrics(sim, self.last_snapshot, current)
+
+        self.last_snapshot = current
         sim.schedule(self.interval, self)
 
 

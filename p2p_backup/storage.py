@@ -12,7 +12,7 @@ from random import expovariate, shuffle
 # format (e.g., "500 KiB" or "5 days"). You can safely remove this if you don't want to install it on your system, but
 # then you'll need to handle sizes in bytes and time spans in seconds--or write your own alternative.
 # It should be trivial to install (e.g., apt install python3-humanfriendly or conda/pip install humanfriendly).
-from humanfriendly import format_timespan, parse_size, parse_timespan
+from humanfriendly import format_size, format_timespan, parse_size, parse_timespan
 
 from queue_sim.discrete_event_sim import Event, Simulation
 
@@ -23,7 +23,7 @@ CSV_COLUMNS = [
     "net_wasted_pct",
     "net_idle_pct",
     "backup_pct",
-    "backup_copies_pct", 
+    "backup_copies_pct",
     "lost_nodes",
     "lost_bytes"
 ]
@@ -50,10 +50,11 @@ class Backup(Simulation):
     # https://stackoverflow.com/questions/36193540/self-reference-or-forward-reference-of-type-annotations-in-python
     def __init__(self, nodes: list['Node']):
         super().__init__()  # call the __init__ method of parent class
-        self.nodes = nodes
-        # TODO: mettere i datanodes per evitare i controlli sui server/non server ovunque
-        self.total_data_bytes: int = sum(n.data_size for n in nodes)
-        self.total_backup_bytes: int = sum(n.data_size * n.copies for n in nodes)
+        self.nodes: list[Node] = nodes
+        self.data_nodes: list[Node] = [n for n in nodes if n.n > 0 and n.data_size > 0]
+        
+        self.total_data_bytes: int = sum(n.data_size for n in self.data_nodes)
+        self.total_backup_bytes: int = sum(n.data_size * n.copies for n in self.data_nodes)
         self.total_upload_speed: float = sum(n.upload_speed for n in nodes)
 
         self.permanently_lost_nodes: int = 0
@@ -84,9 +85,9 @@ class Backup(Simulation):
         speed = min(uploader.upload_speed, downloader.download_speed)  # we take the slowest between the two
         delay = block_size / speed
         if restore:
-            event = BlockRestoreComplete(uploader, downloader, block_id, speed, self.t)
+            event = BlockRestoreComplete(uploader, downloader, block_id, block_size, speed, self.t)
         else:
-            event = BlockBackupComplete(uploader, downloader, block_id, speed, self.t)
+            event = BlockBackupComplete(uploader, downloader, block_id, block_size, speed, self.t)
         self.schedule(delay, event)
         uploader.current_upload = downloader.current_download = event
 
@@ -98,8 +99,8 @@ class Backup(Simulation):
             return
 
         recoverable_blocks = sum(
-            1 for i in range(node.n) 
-            if node.local_blocks[i] 
+            1 for i in range(node.n)
+            if node.local_blocks[i]
             or len(node.backed_up_blocks[i]) > 0
         )
 
@@ -225,10 +226,10 @@ class Node:
 
         eligible_peers = [
             peer for peer in shuffled(sim.nodes)
-            if peer is not self 
-            and peer.online 
-            and peer not in self.backed_up_blocks[block_id] 
-            and peer.current_download is None 
+            if peer is not self
+            and peer.online
+            and peer not in self.backed_up_blocks[block_id]
+            and peer.current_download is None
             and peer.free_space >= self.block_size
         ]
         # prefer the peer that holds fewer blocks of self
@@ -305,7 +306,8 @@ class NodeEvent(Event):
 class Online(NodeEvent):
     """A node goes online."""
 
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         node = self.node
         if node.online or node.failed:
             return
@@ -320,7 +322,8 @@ class Online(NodeEvent):
 class Recover(Online):
     """A node goes online after recovering from a failure."""
 
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         node = self.node
         sim.log_info(f"{node} recovers")
         node.failed = False
@@ -358,7 +361,8 @@ class Disconnection(NodeEvent):
 class Offline(Disconnection):
     """A node goes offline."""
 
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         node = self.node
         if node.failed or not node.online:
             return
@@ -371,7 +375,8 @@ class Offline(Disconnection):
 class Fail(Disconnection):
     """A node fails and loses all local data."""
     
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         sim.log_info(f"{self.node} fails")
         self.disconnect(sim)
         node = self.node
@@ -395,8 +400,7 @@ class Fail(Disconnection):
         sim.schedule(recover_time, Recover(node))
         
 
-
-@dataclass
+@dataclass(eq=False)
 class TransferComplete(Event):
     """An upload is completed."""
 
@@ -411,7 +415,8 @@ class TransferComplete(Event):
     def __post_init__(self):
         assert self.uploader is not self.downloader
 
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         sim.log_info(f"{self.__class__.__name__} from {self.uploader} to {self.downloader}")
         if self.canceled:
             return  # this transfer was canceled, so ignore this event
@@ -448,10 +453,7 @@ class BlockBackupComplete(TransferComplete):
 
         if owner.first_backup_time is None and all(len(p) >= owner.copies for p in owner.backed_up_blocks):
             owner.first_backup_time = sim.t
-            if sim.startup_time is None and all(
-                n.first_backup_time is not None for n in sim.nodes 
-                if n.n > 0 and n.data_size > 0
-            ):
+            if sim.startup_time is None and all(n.first_backup_time is not None for n in sim.data_nodes):
                 sim.startup_time = sim.t
                 sim.log_info(f"Network startup time: {format_timespan(sim.t)}")
 
@@ -474,28 +476,28 @@ class TrafficSnapshot:
 
 
 class MonitorBackup(Event):
-    def __init__(self, interval: float, csv_writer: csv.Writer):
+    def __init__(self, interval: float, csv_writer):
         if interval == 0:
             raise ValueError("MonitorBackup interval must be grater than 0")
         self.interval: float = interval
-        self.csv_writer: csv.Writer = csv_writer
+        self.csv_writer = csv_writer
         self.last_snapshot: TrafficSnapshot | None = None
 
     def _take_snapshot(self, sim: Backup) -> TrafficSnapshot:
         active_transfers = {
-            t for n in sim.nodes if n.n > 0 and n.data_size > 0
+            t for n in sim.data_nodes
             for t in (n.current_upload, n.current_download) if t is not None
         }
 
         ongoing_backup = sum(
-            t.speed * (sim.t - t.start_time) 
-            for t in active_transfers 
+            t.speed * (sim.t - t.start_time)
+            for t in active_transfers
             if isinstance(t, BlockBackupComplete)
         )
 
         ongoing_restore = sum(
-            t.speed * (sim.t - t.start_time) 
-            for t in active_transfers 
+            t.speed * (sim.t - t.start_time)
+            for t in active_transfers
             if isinstance(t, BlockRestoreComplete)
         )
 
@@ -521,19 +523,15 @@ class MonitorBackup(Event):
 
         if sim.total_data_bytes > 0:
             distinct_blocks_backup_bytes = sum(
-                n.block_size * sum(1 for peers in n.backed_up_blocks if peers) 
-                for n in sim.nodes 
-                if not n.data_lost 
-                and n.n > 0 
-                and n.data_size > 0  
+                n.block_size * sum(1 for peers in n.backed_up_blocks if peers)
+                for n in sim.data_nodes
+                if not n.data_lost
             )
 
             current_backup_bytes = sum(
-                n.block_size * sum(len(peers) for peers in n.backed_up_blocks) 
-                for n in sim.nodes 
-                if not n.data_lost 
-                and n.n > 0 
-                and n.data_size > 0 
+                n.block_size * sum(len(peers) for peers in n.backed_up_blocks)
+                for n in sim.data_nodes
+                if not n.data_lost
             )
 
             backup_pct = 100.0 * distinct_blocks_backup_bytes / sim.total_data_bytes
@@ -553,7 +551,8 @@ class MonitorBackup(Event):
             sim.permanently_lost_bytes
         ])
 
-    def process(self, sim: Backup):
+    def process(self, sim: Simulation):
+        assert isinstance(sim, Backup)
         current = self._take_snapshot(sim)
 
         if self.last_snapshot is not None:
@@ -597,7 +596,7 @@ def main():
         # list comprehension: https://docs.python.org/3/tutorial/datastructures.html#list-comprehensions
         cfg = [parse(class_config[name]) for name, parse in parsing_functions]
         # the `callable(p1, p2, *args)` idiom is equivalent to `callable(p1, p2, args[0], args[1], ...)
-        nodes.extend(Node(f"{node_class}-{i}", *cfg) for i in range(class_config.getint('number')))
+        nodes.extend(Node(f"{node_class}-{i}", *cfg) for i in range(class_config.getint('number', fallback=0)))
 
     max_t = parse_timespan(args.max_t)
     monitor_interval = parse_timespan(args.monitor_interval)
@@ -618,7 +617,40 @@ def main():
             csv_file.close()
     
     sim.log_info("Simulation over")
-    # TODO: Final summary report
+
+    # Final summary report
+    total_cap = sim.total_upload_speed * sim.t
+    avg_net_backup = 100.0 * sim.backup_bytes / total_cap if total_cap > 0 else 0.0
+    avg_net_restore = 100.0 * sim.restore_bytes / total_cap if total_cap > 0 else 0.0
+    avg_net_wasted = 100.0 * sim.wasted_bytes / total_cap if total_cap > 0 else 0.0
+    avg_net_idle = max(0.0, 100.0 - avg_net_backup - avg_net_restore - avg_net_wasted)
+
+    completed_nodes = [n for n in sim.data_nodes if n.first_backup_time is not None]
+    startup_times = [
+        n.first_backup_time - n.arrival_time
+        for n in sim.data_nodes
+        if n.first_backup_time is not None
+    ]
+    avg_node_startup = sum(startup_times) / len(startup_times) if startup_times else None
+    
+    print(f"Simulated time: {format_timespan(sim.t)}")
+    print(
+        f"Network startup time (first full backup): "
+        f"{format_timespan(sim.startup_time) if sim.startup_time is not None else 'Not reached'}"
+    )
+    print(
+        f"Average per-node initial backup time ({len(completed_nodes)}/{len(sim.data_nodes)} nodes): "
+        f"{format_timespan(avg_node_startup) if avg_node_startup is not None else 'N/A'}"
+    )
+    print(
+        f"Permanently lost nodes: {sim.permanently_lost_nodes}/{len(sim.data_nodes)} "
+        f"({format_size(sim.permanently_lost_bytes, binary=True)})"
+    )
+    print(
+        f"Network bandwidth efficiency -> "
+        f"Backup: {avg_net_backup:.4f}%, Restore: {avg_net_restore:.4f}%, "
+        f"Wasted: {avg_net_wasted:.4f}%, Idle: {avg_net_idle:.4f}%"
+    )
 
 
 if __name__ == '__main__':

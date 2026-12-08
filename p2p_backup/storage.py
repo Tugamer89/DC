@@ -4,6 +4,7 @@ import argparse
 import configparser
 import csv
 import logging
+import math
 import random
 from dataclasses import dataclass
 from random import expovariate, shuffle
@@ -64,37 +65,129 @@ class Backup(Simulation):
         self.wasted_bytes: float = 0.0
         
         self.startup_time: float | None = None
+        self.active_transfers: set[Transfer] = set()
 
         # we add to the event queue the first event of each node going online and of failing
         for node in nodes:
             self.schedule(node.arrival_time, Online(node))
             self.schedule(node.arrival_time + exp_rv(node.average_lifetime), Fail(node))
 
-    def schedule_transfer(self, uploader: 'Node', downloader: 'Node', block_id: int, restore: bool):
-        """Helper function called by `Node.schedule_next_upload` and `Node.schedule_next_download`.
+    def start_transfer(self, uploader: 'Node', downloader: 'Node', block_id: int, is_restore: bool):
+        block_size = downloader.block_size if is_restore else uploader.block_size
 
-        If `restore` is true, we are restoring a block owned by the downloader, otherwise, we are saving one owned by
-        the uploader.
-        """
+        transfer = Transfer(uploader, downloader, block_id, block_size, is_restore, self.t)
+        self.active_transfers.add(transfer)
+        uploader.current_uploads.add(transfer)
+        downloader.current_downloads.add(transfer)
 
-        block_size = downloader.block_size if restore else uploader.block_size
+        self.reallocate_bandwidth(uploader, downloader)
 
-        assert uploader.current_upload is None
-        assert downloader.current_download is None
+    def remove_transfer(self, transfer: 'Transfer', canceled: bool):
+        if not transfer.is_active:
+            return
+        
+        if canceled:
+            self.wasted_bytes += transfer.current_bytes(self.t)
 
-        speed = min(uploader.upload_speed, downloader.download_speed)  # we take the slowest between the two
-        delay = block_size / speed
-        if restore:
-            event = BlockRestoreComplete(uploader, downloader, block_id, block_size, speed, self.t)
-        else:
-            event = BlockBackupComplete(uploader, downloader, block_id, block_size, speed, self.t)
-        self.schedule(delay, event)
-        uploader.current_upload = downloader.current_download = event
+        transfer.is_active = False
+        self.active_transfers.discard(transfer)
+        transfer.uploader.current_uploads.discard(transfer)
+        transfer.downloader.current_downloads.discard(transfer)
 
-        # self.log_info(f"scheduled {event.__class__.__name__} from {uploader} to {downloader}"
-        #               f" in {format_timespan(delay)}")
+        self.reallocate_bandwidth(transfer.uploader, transfer.downloader)
 
-    def check_perm_data_loss(self, node: "Node"):
+    def reallocate_bandwidth(self, uploader: 'Node', downloader: 'Node') -> None:
+        """Compute max-min fair rates only for the connected component affected by the transfer."""
+        component_transfers, visited_up, visited_down = self._collect_contended_component(
+            uploader, downloader
+        )
+        if not component_transfers:
+            return
+
+        rem_up = {n: n.upload_speed for n in visited_up if n.current_uploads}
+        rem_down = {n: n.download_speed for n in visited_down if n.current_downloads}
+        up_counts = {n: len(n.current_uploads) for n in rem_up}
+        down_counts = {n: len(n.current_downloads) for n in rem_down}
+
+        unfrozen = set(component_transfers)
+        new_speeds: dict[Transfer, float] = {}
+
+        # Water-filling max-min fair allocation restricted to the affected component
+        while unfrozen:
+            bottleneck = min(
+                min(rem_up[t.uploader] / up_counts[t.uploader], rem_down[t.downloader] / down_counts[t.downloader])
+                for t in unfrozen
+            )
+            newly_frozen = [
+                t for t in unfrozen
+                if math.isclose(
+                    min(rem_up[t.uploader] / up_counts[t.uploader], rem_down[t.downloader] / down_counts[t.downloader]),
+                    bottleneck,
+                    rel_tol=1e-12,
+                    abs_tol=1e-12,
+                )
+            ]
+            for t in newly_frozen:
+                new_speeds[t] = bottleneck
+                rem_up[t.uploader] -= bottleneck
+                rem_down[t.downloader] -= bottleneck
+                up_counts[t.uploader] -= 1
+                down_counts[t.downloader] -= 1
+                unfrozen.remove(t)
+
+        # Update node bandwidth usage and reschedule only flows whose rate actually changed
+        for t, new_speed in new_speeds.items():
+            t.uploader.used_upload_speed += new_speed
+            t.downloader.used_download_speed += new_speed
+
+            if math.isclose(new_speed, t.speed, rel_tol=1e-9, abs_tol=1e-12):
+                continue
+
+            t.bytes_transferred = t.current_bytes(self.t)
+            t.last_update_time = self.t
+            t.speed = new_speed
+            t.version += 1
+
+            delay = t.remaining_bytes(self.t) / new_speed if new_speed > 0 else float('inf')
+            event_cls = BlockRestoreComplete if t.is_restore else BlockBackupComplete
+            self.schedule(delay, event_cls(t, t.version))
+
+    def _collect_contended_component(
+        self,
+        uploader: 'Node',
+        downloader: 'Node',
+    ) -> tuple[set['Transfer'], set['Node'], set['Node']]:
+        """Collect transfers and endpoints reachable in the bipartite contention graph."""
+        visited_up: set[Node] = {uploader}
+        visited_down: set[Node] = {downloader}
+        queue: list[tuple[Node, bool]] = [(uploader, True), (downloader, False)]
+        component_transfers: set[Transfer] = set()
+
+        while queue:
+            node, is_up = queue.pop()
+            if is_up:
+                edges = [(t, t.downloader) for t in node.current_uploads]
+                visited = visited_down
+            else:
+                edges = [(t, t.uploader) for t in node.current_downloads]
+                visited = visited_up
+
+            for transfer, peer in edges:
+                if transfer in component_transfers:
+                    continue
+                component_transfers.add(transfer)
+                if peer not in visited:
+                    visited.add(peer)
+                    queue.append((peer, not is_up))
+
+        for node in visited_up:
+            node.used_upload_speed = 0.0
+        for node in visited_down:
+            node.used_download_speed = 0.0
+
+        return component_transfers, visited_up, visited_down   
+
+    def check_perm_data_loss(self, node: 'Node'):
         if node.n == 0 or node.data_lost:
             return
 
@@ -148,6 +241,9 @@ class Node:
 
     arrival_time: float  # time at which the node will come online
 
+    max_uploads: int  # maximum concurrent uploads
+    max_downloads: int  # maximum concurrent downloads
+
     def __post_init__(self):
         """Compute other data dependent on config values and set up initial state."""
 
@@ -179,21 +275,62 @@ class Node:
         self.remote_blocks_held: dict[Node, set[int]] = {}
 
         # current uploads and downloads, stored as a reference to the relative TransferComplete event
-        self.current_upload: TransferComplete | None = None
-        self.current_download: TransferComplete | None = None
+        self.current_uploads: set[Transfer] = set()
+        self.current_downloads: set[Transfer] = set()
+
+        self.used_upload_speed: float = 0.0
+        self.used_download_speed: float = 0.0
 
         self.data_lost: bool = False
         self.first_backup_time: float | None = None
+
+    def remaining_upload_speed(self) -> float:
+        return max(0.0, self.upload_speed - self.used_upload_speed)
+
+    def remaining_download_speed(self) -> float:
+        return max(0.0, self.download_speed - self.used_download_speed)
+
+    def can_upload(self) -> bool:
+        if not self.online:
+            return False
+        if self.max_uploads > 0:
+            return len(self.current_uploads) < self.max_uploads
+        return self.remaining_upload_speed() > 1e-6
+
+    def can_download(self) -> bool:
+        if not self.online:
+            return False
+        if self.max_downloads > 0:
+            return len(self.current_downloads) < self.max_downloads
+        return self.remaining_download_speed() > 1e-6
+
+    def ongoing_backup_peers(self, block_id: int) -> set['Node']:
+        return {
+            t.downloader for t in self.current_uploads
+            if not t.is_restore
+            and t.block_id == block_id
+        }
+
+    def ongoing_restore_blocks(self) -> set[int]:
+        return {
+            t.block_id for t in self.current_downloads
+            if t.is_restore
+        }
 
     def find_block_to_back_up(self):
         """Returns the block id of a block that needs backing up, or None if there are none."""
 
         # find a block that we have locally but not remotely
-        # check `enumerate` and `zip`at https://docs.python.org/3/library/functions.html
+        ongoing_backup = [
+            len(self.ongoing_backup_peers(block_id))
+            for block_id in range(self.n)
+        ]
+
         candidates = [
-            (len(peers), block_id)
+            (len(peers) + ongoing_backup[block_id], block_id)
             for block_id, (held_locally, peers) in enumerate(zip(self.local_blocks, self.backed_up_blocks))
-            if held_locally and len(peers) < self.copies
+            if held_locally 
+            and len(peers) + ongoing_backup[block_id] < self.copies
         ]
 
         return min(candidates)[1] if candidates else None
@@ -203,39 +340,52 @@ class Node:
 
         assert self.online
 
-        if self.current_upload is not None:
-            return
+        while self.can_upload():
+            scheduled = False
 
-        # first find if we have a backup that a remote node needs
-        for peer, block_ids in shuffled(self.remote_blocks_held.items()):
-            # if the block is not present locally and the peer is online and not downloading anything currently, then
-            # schedule the restore from self to peer of block_id
-            if peer.online and peer.current_download is None:
-                missing_blocks = [
-                    b_id for b_id in block_ids if not peer.local_blocks[b_id]
-                ]
-                if missing_blocks:
-                    sim.schedule_transfer(self, peer, random.choice(missing_blocks), True)
-                    return  # we have found our upload, we stop
+            # first find if we have a backup that a remote node needs
+            for peer, block_ids in shuffled(self.remote_blocks_held.items()):
+                if peer.can_download():
+                    ongoing = peer.ongoing_restore_blocks()
+                    missing_blocks = [
+                        b_id for b_id in block_ids 
+                        if not peer.local_blocks[b_id] 
+                        and b_id not in ongoing
+                    ]
+                    if missing_blocks:
+                        sim.start_transfer(self, peer, random.choice(missing_blocks), True)
+                        scheduled = True
+                        break  # we have found our upload, we stop
+            
+            if scheduled:
+                continue
+            
+            # try to back up a block on a locally held remote node
+            block_id = self.find_block_to_back_up()
+            if block_id is None:
+                break
+            # sim.log_info(f"{self} is looking for somebody to back up block {block_id}")
 
-        # try to back up a block on a locally held remote node
-        block_id = self.find_block_to_back_up()
-        if block_id is None:
-            return
-        # sim.log_info(f"{self} is looking for somebody to back up block {block_id}")
+            excluded_peers = self.backed_up_blocks[block_id] | self.ongoing_backup_peers(block_id)
 
-        eligible_peers = [
-            peer for peer in shuffled(sim.nodes)
-            if peer is not self
-            and peer.online
-            and peer not in self.backed_up_blocks[block_id]
-            and peer.current_download is None
-            and peer.free_space >= self.block_size
-        ]
-        # prefer the peer that holds fewer blocks of self
-        eligible_peers.sort(key = lambda p: len(p.remote_blocks_held.get(self, ())))
-        if eligible_peers:
-            sim.schedule_transfer(self, eligible_peers[0], block_id, False)
+            eligible_peers = [
+                peer for peer in shuffled(sim.nodes)
+                if peer is not self
+                and peer.can_download()
+                and peer not in excluded_peers 
+                and peer.free_space >= self.block_size
+            ]
+            # prefer the peer that holds fewer blocks of self
+            eligible_peers.sort(
+                key=lambda p: (
+                    len(p.remote_blocks_held.get(self, ()))
+                    + sum(1 for t in self.current_uploads if not t.is_restore and t.downloader is p)
+                )
+            )
+
+            if not eligible_peers:
+                break
+            sim.start_transfer(self, eligible_peers[0], block_id, False)
 
     def schedule_next_download(self, sim: Backup):
         """Schedule the next download, if any."""
@@ -343,19 +493,12 @@ class Disconnection(NodeEvent):
         node.online = False
         # cancel current upload and download
         # retrieve the nodes we're uploading and downloading to and set their current downloads and uploads to None
-        current_upload, current_download = node.current_upload, node.current_download
-        if current_upload is not None:
-            if not current_upload.canceled:
-                sim.wasted_bytes += current_upload.speed * (sim.t - current_upload.start_time)
-                current_upload.canceled = True
-            current_upload.downloader.current_download = None
-            node.current_upload = None
-        if current_download is not None:
-            if not current_download.canceled:
-                sim.wasted_bytes += current_download.speed * (sim.t - current_download.start_time)
-                current_download.canceled = True
-            current_download.uploader.current_upload = None
-            node.current_download = None
+        
+        for transfer in list(node.current_uploads):
+            sim.remove_transfer(transfer, True)
+        
+        for transfer in list(node.current_downloads):
+            sim.remove_transfer(transfer, True)
 
 
 class Offline(Disconnection):
@@ -398,22 +541,47 @@ class Fail(Disconnection):
         # schedule the next online and recover events
         recover_time = exp_rv(node.average_recover_time)
         sim.schedule(recover_time, Recover(node))
-        
+
+
+@dataclass(eq=False)
+class Transfer:
+    
+    uploader: Node
+    downloader: Node
+    block_id: int
+    block_size: int
+    is_restore: bool
+    last_update_time: float
+    bytes_transferred: float = 0.0
+    speed: float = 0.0
+    version: int = 0
+    is_active: bool = True
+
+    def __post_init__(self):
+        assert self.uploader is not self.downloader
+
+    def current_bytes(self, now: float) -> float:
+        if not self.is_active:
+            return self.bytes_transferred
+        return min(
+            self.block_size, 
+            self.bytes_transferred + self.speed * (now - self.last_update_time)
+        ) 
+
+    def remaining_bytes(self, now: float) -> float:
+        return max(
+            0.0,
+            self.block_size - self.current_bytes(now)
+        )
+
+
 
 @dataclass(eq=False)
 class TransferComplete(Event):
     """An upload is completed."""
 
-    uploader: Node
-    downloader: Node
-    block_id: int
-    block_size: int
-    speed: float
-    start_time: float
-    canceled: bool = False
-
-    def __post_init__(self):
-        assert self.uploader is not self.downloader
+    transfer: Transfer
+    version: int
 
     def process(self, sim: Simulation):
         assert isinstance(sim, Backup)
@@ -571,6 +739,8 @@ def main():
     parser.add_argument('--csv', help="CSV file in which to store periodic metrics")
     parser.add_argument("--monitor-interval", default="1 week", help="interval between metric samples")
     parser.add_argument("--warmup", default="0 seconds", help="warm-up time before starting to sample metrics")
+    parser.add_argument("--max-uploads", default=1, type=int, help="maximum concurrent uploads per node")
+    parser.add_argument("--max-downloads", default=1, type=int, help="maximum concurrent downloads per node")
     args = parser.parse_args()
 
     if args.seed:
@@ -596,7 +766,7 @@ def main():
         # list comprehension: https://docs.python.org/3/tutorial/datastructures.html#list-comprehensions
         cfg = [parse(class_config[name]) for name, parse in parsing_functions]
         # the `callable(p1, p2, *args)` idiom is equivalent to `callable(p1, p2, args[0], args[1], ...)
-        nodes.extend(Node(f"{node_class}-{i}", *cfg) for i in range(class_config.getint('number', fallback=0)))
+        nodes.extend(Node(f"{node_class}-{i}", *cfg, args.max_uploads, args.max_downloads) for i in range(class_config.getint('number', fallback=0)))
 
     max_t = parse_timespan(args.max_t)
     monitor_interval = parse_timespan(args.monitor_interval)

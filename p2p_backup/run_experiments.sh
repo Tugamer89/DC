@@ -9,7 +9,7 @@ cd "${REPO_ROOT}"
 OUT_DIR="p2p_backup/results"
 mkdir -p "${OUT_DIR}"
 
-SEED=420
+SEED=67
 
 echo "============================================================"
 echo "Experiment 1: P2P vs Client-Server Architecture (10 years)"
@@ -152,6 +152,31 @@ python3 -m p2p_backup.plot_backup \
     --labels "Erasure Coding (n=20, k=8, copies=1)" "Replication + EC (n=10, k=8, copies=2)" \
     --time-unit days \
     --save "${OUT_DIR}/exp5_ec_vs_replication.png"
+
+echo ""
+echo "============================================================"
+echo "Experiment 6: Peer Selection Policy (Random vs Smart)"
+echo "============================================================"
+HETERO_CFG="p2p_backup/heterogeneous.cfg"
+
+for POLICY in random smart; do
+    echo "--- Running heterogeneous workload with peer_policy=${POLICY} ---"
+    python3 -m p2p_backup.storage "${HETERO_CFG}" \
+        --max-t "2 years" \
+        --monitor-interval "3 days" \
+        --seed "${SEED}" \
+        --max-uploads 0 \
+        --max-downloads 0 \
+        --peer-policy "${POLICY}" \
+        --csv "${OUT_DIR}/exp6_policy_${POLICY}.csv"
+done
+
+python3 -m p2p_backup.plot_backup \
+    "${OUT_DIR}/exp6_policy_random.csv" \
+    "${OUT_DIR}/exp6_policy_smart.csv" \
+    --labels "Random Selection" "Smart Score (Availability x Durability x Speed)" \
+    --time-unit days \
+    --save "${OUT_DIR}/exp6_peer_selection.png"
 
 echo ""
 echo "All experiments and plots completed! Outputs saved in ${OUT_DIR}/"

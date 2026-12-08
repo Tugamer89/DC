@@ -373,7 +373,9 @@ class Node:
                 if peer is not self
                 and peer.can_download()
                 and peer not in excluded_peers 
-                and peer.free_space >= self.block_size
+                and peer.free_space >= self.block_size + sum(
+                    t.block_size for t in peer.current_downloads
+                )
             ]
             # prefer the peer that holds fewer blocks of self
             eligible_peers.sort(
@@ -394,40 +396,59 @@ class Node:
 
         # sim.log_info(f"schedule_next_download on {self}")
 
-        if self.current_download is not None:
-            return
+        while self.can_download():
+            scheduled = False
 
-        # first find if we have a missing block to restore
-        for block_id, (held_locally, peers) in shuffled(enumerate(zip(self.local_blocks, self.backed_up_blocks))):
-            if not held_locally and peers:
-                available_peers = [
-                    p for p in peers
-                    if p.online and p.current_upload is None
-                ]
-                if available_peers:
-                    sim.schedule_transfer(random.choice(available_peers), self, block_id, True)
-                    return  # we are done in this case
+            ongoing = self.ongoing_restore_blocks()
+            # first find if we have a missing block to restore
+            for block_id, (held_locally, peers) in shuffled(enumerate(zip(self.local_blocks, self.backed_up_blocks))):
+                if not held_locally and peers and block_id not in ongoing:
+                    available_peers = [
+                        p for p in peers
+                        if p.can_upload()
+                    ]
+                    if available_peers:
+                        sim.start_transfer(random.choice(available_peers), self, block_id, True)
+                        scheduled = True
+                        break  # we are done in this case
 
-        # try to back up a block for a remote node
-        eligible_uploaders = [
-            peer for peer in shuffled(sim.nodes)
-            if peer is not self
-            and peer.online
-            and peer.current_upload is None
-            and self.free_space >= peer.block_size
-        ]
-        eligible_uploaders.sort(key = lambda p: len(self.remote_blocks_held.get(p, ())))
+            if scheduled:
+                continue
 
-        for peer in eligible_uploaders:
-            candidate_blocks = [
-                (len(holders), b_id)
-                for b_id, (held_locally, holders) in enumerate(zip(peer.local_blocks, peer.backed_up_blocks))
-                if held_locally and len(holders) < peer.copies and self not in holders
+            # try to back up a block for a remote node
+            eligible_uploaders = [
+                peer for peer in shuffled(sim.nodes)
+                if peer is not self
+                and peer.can_upload()
+                and self.free_space >= peer.block_size + sum(
+                    t.block_size for t in self.current_downloads
+                )
             ]
 
-            if candidate_blocks:
-                sim.schedule_transfer(peer, self, min(candidate_blocks)[1], False)
-                return
+            eligible_uploaders.sort(
+                key = lambda p: (
+                    len(self.remote_blocks_held.get(p, ()))
+                    + sum(1 for t in self.current_downloads if not t.is_restore and t.uploader is p)
+                )
+            )
+
+            for peer in eligible_uploaders:
+                pending_holders = [
+                    len(peer.ongoing_backup_peers(b_id)) for b_id in range(peer.n) 
+                ]
+                candidate_blocks = [
+                    (len(holders) + pending_holders[b_id], b_id)
+                    for b_id, (held_locally, holders) in enumerate(zip(peer.local_blocks, peer.backed_up_blocks))
+                    if held_locally and len(holders) + pending_holders[b_id] < peer.copies and self not in holders
+                ]
+
+                if candidate_blocks:
+                    sim.start_transfer(peer, self, min(candidate_blocks)[1], False)
+                    scheduled = True
+                    break
+            
+            if not scheduled:
+                break
 
     def __hash__(self):
         """Function that allows us to have `Node`s as dictionary keys or set items.
@@ -533,7 +554,7 @@ class Fail(Disconnection):
             
             sim.check_perm_data_loss(owner)
             
-            if owner.online and owner.current_upload is None:
+            if owner.can_upload():
                 owner.schedule_next_upload(sim)  # this node may want to back up the missing block
         
         node.remote_blocks_held.clear()
@@ -585,19 +606,25 @@ class TransferComplete(Event):
 
     def process(self, sim: Simulation):
         assert isinstance(sim, Backup)
-        sim.log_info(f"{self.__class__.__name__} from {self.uploader} to {self.downloader}")
-        if self.canceled:
-            return  # this transfer was canceled, so ignore this event
-        uploader, downloader = self.uploader, self.downloader
+
+        if not self.transfer.is_active or self.transfer.version != self.version:
+            return  # this transfer was reallocated or canceled
+        
+        uploader, downloader = self.transfer.uploader, self.transfer.downloader
+        sim.log_info(f"{self.__class__.__name__} from {uploader} to {downloader}")
+
         assert uploader.online and downloader.online
+
         self.update_block_state(sim)
-        uploader.current_upload = downloader.current_download = None
+        sim.remove_transfer(self.transfer, False)
         uploader.schedule_next_upload(sim)
         downloader.schedule_next_download(sim)
+
         for node in [uploader, downloader]:
             distinct_backed_up = sum(1 for peers in node.backed_up_blocks if peers)
             total_replicas = sum(len(peers) for peers in node.backed_up_blocks)
             remote_held = sum(len(b_ids) for b_ids in node.remote_blocks_held.values())
+
             sim.log_info(
                 f"{node}: {sum(node.local_blocks)}/{node.n} local blocks, "
                 f"{distinct_backed_up}/{node.n} distinct backed up ({total_replicas}/{node.n * node.copies} copies), "
@@ -605,19 +632,20 @@ class TransferComplete(Event):
             )
 
     def update_block_state(self, sim: Backup):
-        """Needs to be specified by the subclasses, `BackupComplete` and `DownloadComplete`."""
+        """Needs to be specified by the subclasses, `BlockBackupComplete` and `BlockDownloadComplete`."""
         raise NotImplementedError
 
 
 class BlockBackupComplete(TransferComplete):
 
     def update_block_state(self, sim: Backup):
-        owner, peer = self.uploader, self.downloader
+        t = self.transfer
+        owner, peer = t.uploader, t.downloader
         peer.free_space -= owner.block_size
         assert peer.free_space >= 0
-        owner.backed_up_blocks[self.block_id].add(peer)
-        peer.remote_blocks_held.setdefault(owner, set()).add(self.block_id)
-        sim.backup_bytes += self.block_size
+        owner.backed_up_blocks[t.block_id].add(peer)
+        peer.remote_blocks_held.setdefault(owner, set()).add(t.block_id)
+        sim.backup_bytes += t.block_size
 
         if owner.first_backup_time is None and all(len(p) >= owner.copies for p in owner.backed_up_blocks):
             owner.first_backup_time = sim.t
@@ -628,9 +656,10 @@ class BlockBackupComplete(TransferComplete):
 
 class BlockRestoreComplete(TransferComplete):
     def update_block_state(self, sim: Backup):
-        owner = self.downloader
-        owner.local_blocks[self.block_id] = True
-        sim.restore_bytes += self.block_size
+        t = self.transfer
+        owner = t.downloader
+        owner.local_blocks[t.block_id] = True
+        sim.restore_bytes += t.block_size
         if sum(owner.local_blocks) == owner.k:  # we have exactly k local blocks, we have all of them then
             owner.local_blocks = [True] * owner.n
 
@@ -652,21 +681,16 @@ class MonitorBackup(Event):
         self.last_snapshot: TrafficSnapshot | None = None
 
     def _take_snapshot(self, sim: Backup) -> TrafficSnapshot:
-        active_transfers = {
-            t for n in sim.data_nodes
-            for t in (n.current_upload, n.current_download) if t is not None
-        }
-
         ongoing_backup = sum(
-            t.speed * (sim.t - t.start_time)
-            for t in active_transfers
-            if isinstance(t, BlockBackupComplete)
+            t.current_bytes(sim.t)
+            for t in sim.active_transfers
+            if not t.is_restore
         )
 
         ongoing_restore = sum(
-            t.speed * (sim.t - t.start_time)
-            for t in active_transfers
-            if isinstance(t, BlockRestoreComplete)
+            t.current_bytes(sim.t)
+            for t in sim.active_transfers
+            if t.is_restore
         )
 
         return TrafficSnapshot(

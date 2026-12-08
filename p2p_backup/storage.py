@@ -49,9 +49,11 @@ class Backup(Simulation):
 
     # type annotations for `Node` are strings here to allow a forward declaration:
     # https://stackoverflow.com/questions/36193540/self-reference-or-forward-reference-of-type-annotations-in-python
-    def __init__(self, nodes: list['Node']):
+    def __init__(self, nodes: list['Node'], peer_policy: str):
         super().__init__()  # call the __init__ method of parent class
         self.nodes: list[Node] = nodes
+        self.peer_policy: str = peer_policy
+
         self.data_nodes: list[Node] = [n for n in nodes if n.n > 0 and n.data_size > 0]
         
         self.total_data_bytes: int = sum(n.n * n.block_size for n in self.data_nodes)
@@ -335,6 +337,13 @@ class Node:
 
         return min(candidates)[1] if candidates else None
 
+    def peer_score(self, peer: 'Node') -> float:
+        availability = peer.average_uptime / (peer.average_uptime + peer.average_downtime)
+        durability = math.exp(-self.average_recover_time / peer.average_lifetime)
+        restore_speed = min(peer.upload_speed / (len(peer.current_uploads) + 1), self.download_speed)
+
+        return availability * durability * restore_speed
+
     def schedule_next_upload(self, sim: Backup):
         """Schedule the next upload, if any."""
 
@@ -381,7 +390,8 @@ class Node:
             eligible_peers.sort(
                 key=lambda p: (
                     len(p.remote_blocks_held.get(self, ()))
-                    + sum(1 for t in self.current_uploads if not t.is_restore and t.downloader is p)
+                    + sum(1 for t in self.current_uploads if not t.is_restore and t.downloader is p), 
+                    - self.peer_score(p) if sim.peer_policy == "smart" else 0.0
                 )
             )
 
@@ -408,7 +418,12 @@ class Node:
                         if p.can_upload()
                     ]
                     if available_peers:
-                        sim.start_transfer(random.choice(available_peers), self, block_id, True)
+                        chosen_peer = (
+                            max(shuffled(available_peers), key= self.peer_score)
+                            if sim.peer_policy == "smart"
+                            else random.choice(available_peers)
+                        )
+                        sim.start_transfer(chosen_peer, self, block_id, True)
                         scheduled = True
                         break  # we are done in this case
 
@@ -765,6 +780,7 @@ def main():
     parser.add_argument("--warmup", default="0 seconds", help="warm-up time before starting to sample metrics")
     parser.add_argument("--max-uploads", default=1, type=int, help="maximum concurrent uploads per node")
     parser.add_argument("--max-downloads", default=1, type=int, help="maximum concurrent downloads per node")
+    parser.add_argument("--peer-policy", choices=["random", "smart"], default="random", help="peer selection strategy")
     args = parser.parse_args()
 
     if args.seed:
@@ -796,7 +812,7 @@ def main():
     monitor_interval = parse_timespan(args.monitor_interval)
     warmup = parse_timespan(args.warmup)
 
-    sim = Backup(nodes)
+    sim = Backup(nodes, args.peer_policy)
     csv_file = None
     if args.csv:
         csv_file = open(args.csv, 'w', newline='')

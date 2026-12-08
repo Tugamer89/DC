@@ -54,8 +54,8 @@ class Backup(Simulation):
         self.nodes: list[Node] = nodes
         self.data_nodes: list[Node] = [n for n in nodes if n.n > 0 and n.data_size > 0]
         
-        self.total_data_bytes: int = sum(n.data_size for n in self.data_nodes)
-        self.total_backup_bytes: int = sum(n.data_size * n.copies for n in self.data_nodes)
+        self.total_data_bytes: int = sum(n.n * n.block_size for n in self.data_nodes)
+        self.total_backup_bytes: int = sum(n.n * n.block_size * n.copies for n in self.data_nodes)
         self.total_upload_speed: float = sum(n.upload_speed for n in nodes)
 
         self.permanently_lost_nodes: int = 0

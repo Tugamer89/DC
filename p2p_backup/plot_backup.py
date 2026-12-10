@@ -3,6 +3,7 @@
 import argparse
 import collections
 import csv
+import math
 import os
 from pathlib import Path
 from typing import Literal
@@ -119,6 +120,30 @@ def _apply_percentage_scale(ax: Axes, scale: ScaleMode) -> None:
     ax.yaxis.set_major_formatter(pct_formatter)
 
 
+def _apply_loss_axis(ax: Axes, max_val: int, is_bytes: bool = False) -> None:
+    """Configure a strictly non-negative y-axis with zero anchored at the bottom."""
+    if is_bytes:
+        ax.yaxis.set_major_formatter(
+            FuncFormatter(lambda x, _: format_size(max(0, int(round(x))), binary=True))
+        )
+        if max_val <= 0:
+            ax.set_ylim(0, 1024)
+            ax.yaxis.set_major_locator(FixedLocator([0, 1024]))
+        else:
+            top = max(1024, int(math.ceil(max_val * 1.1)))
+            ax.set_ylim(0, top)
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+        return
+
+    if max_val <= 0:
+        ax.set_ylim(0, 1)
+        ax.yaxis.set_major_locator(FixedLocator([0, 1]))
+    else:
+        top = max(1, int(math.ceil(max_val * 1.1)))
+        ax.set_ylim(0, top)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+
+
 def _style_axis(ax: Axes, title: str, ylabel: str, xlabel: str | None = None) -> None:
     """Apply consistent grid, spine, and label styling to an axis."""
     ax.set_title(title)
@@ -202,15 +227,24 @@ def plot(
         ax_lost_nodes = fig.add_subplot(gs[1, 0], sharex=ax_backup)
         ax_lost_bytes = fig.add_subplot(gs[1, 1], sharex=ax_backup)
 
+    max_lost_nodes = 0
+    max_lost_bytes = 0
+
     for label, rows in data.items():
         times = [r.time / time_div for r in rows]
+        lost_nodes = [r.lost_nodes for r in rows]
+        lost_bytes = [r.lost_bytes for r in rows]
+
+        max_lost_nodes = max(max_lost_nodes, max(lost_nodes, default=0))
+        max_lost_bytes = max(max_lost_bytes, max(lost_bytes, default=0))
+
         ax_backup.plot(times, [r.backup_pct for r in rows], label=label, linewidth=1.8)
         ax_copies.plot(times, [r.backup_copies_pct for r in rows], label=label, linewidth=1.8)
         ax_lost_nodes.step(
-            times, [r.lost_nodes for r in rows], where="post", label=label, linewidth=1.8
+            times, lost_nodes, where="post", label=label, linewidth=1.8, clip_on=False, zorder=3
         )
         ax_lost_bytes.step(
-            times, [r.lost_bytes for r in rows], where="post", label=label, linewidth=1.8
+            times, lost_bytes, where="post", label=label, linewidth=1.8, clip_on=False, zorder=3
         )
 
     backup_suffix = f" [{backup_scale}]" if backup_scale != "linear" else ""
@@ -229,14 +263,10 @@ def plot(
     _apply_percentage_scale(ax_copies, backup_scale)
 
     _style_axis(ax_lost_nodes, "Permanently Lost Nodes", "Nodes", xlabel=f"Time ({unit_label})")
-    ax_lost_nodes.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax_lost_nodes.set_ylim(bottom=-0.2)
+    _apply_loss_axis(ax_lost_nodes, max_lost_nodes, is_bytes=False)
 
     _style_axis(ax_lost_bytes, "Permanently Lost Data", "Lost data", xlabel=f"Time ({unit_label})")
-    ax_lost_bytes.yaxis.set_major_formatter(
-        FuncFormatter(lambda x, _: format_size(max(0, int(x)), binary=True))
-    )
-    ax_lost_bytes.set_ylim(bottom=0)
+    _apply_loss_axis(ax_lost_bytes, max_lost_bytes, is_bytes=True)
 
     if len(data) > 1:
         for ax in (ax_backup, ax_copies, ax_lost_nodes, ax_lost_bytes):

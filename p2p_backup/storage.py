@@ -438,7 +438,7 @@ class Node:
                         chosen_peer = (
                             max(shuffled(available_peers), key= self.peer_score)
                             if sim.peer_policy == "smart"
-                            else random.choice(available_peers)
+                            else shuffled(available_peers)[0]
                         )
                         sim.start_transfer(chosen_peer, self, block_id, True)
                         scheduled = True

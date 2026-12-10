@@ -6,12 +6,24 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
+ALL_SEEDS=(67 104 314 404 420)
+
+# Seeds whose plots will be copied into p2p_backup/figures/ for the Markdown report.
+# Can be overridden via CLI arguments, e.g.: ./run_experiments.sh 67 420
+if [ "$#" -gt 0 ]; then
+    SELECTED_SEEDS=("$@")
+else
+    SELECTED_SEEDS=(67 420)
+fi
+
 OUT_DIR="p2p_backup/results"
 CSV_DIR="${OUT_DIR}/csv"
 PLOT_DIR="${OUT_DIR}/plots"
+FIGURES_DIR="p2p_backup/figures"
+
 mkdir -p "${CSV_DIR}" "${PLOT_DIR}"
 
-for SEED in 67 104 314 404 420; do
+for SEED in "${ALL_SEEDS[@]}"; do
     echo ""
     echo "============================================================"
     echo "Experiments with seed ${SEED}"
@@ -222,4 +234,22 @@ for SEED in 67 104 314 404 420; do
 done
 
 echo ""
-echo "All experiments and plots completed! CSVs saved in ${CSV_DIR}/ and plots in ${PLOT_DIR}/"
+echo "============================================================"
+echo "Copying plots for selected seeds (${SELECTED_SEEDS[*]}) to ${FIGURES_DIR}/"
+echo "============================================================"
+rm -rf "${FIGURES_DIR}"
+mkdir -p "${FIGURES_DIR}"
+
+for SEED in "${SELECTED_SEEDS[@]}"; do
+    if compgen -G "${PLOT_DIR}/*_s${SEED}.png" > /dev/null; then
+        cp "${PLOT_DIR}"/*_s"${SEED}".png "${FIGURES_DIR}/"
+    else
+        echo "Warning: no plots found for seed ${SEED} in ${PLOT_DIR}/" >&2
+    fi
+done
+
+echo ""
+echo "All experiments and plots completed!"
+echo "  - CSVs:         ${CSV_DIR}/"
+echo "  - All plots:    ${PLOT_DIR}/"
+echo "  - Report plots: ${FIGURES_DIR}/"

@@ -40,6 +40,8 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp1a_cs_startup_s${SEED}.csv" \
         --labels "P2P (copies=2)" "Client-Server (copies=1)" \
         --time-unit minutes \
+        --net-scale logit \
+        --backup-scale linear \
         --save "${OUT_DIR}/exp1a_arch_startup_s${SEED}.png"
 
     echo ""
@@ -67,6 +69,8 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp1b_cs_2y_s${SEED}.csv" \
         --labels "P2P (copies=2)" "Client-Server (copies=1)" \
         --time-unit days \
+        --net-scale logit \
+        --backup-scale linear \
         --save "${OUT_DIR}/exp1b_arch_churn_s${SEED}.png"
 
 
@@ -95,14 +99,9 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp2_dynamic_s${SEED}.csv" \
         --labels "Single Stream (max=1)" "Dynamic Parallel (max=0)" \
         --time-unit minutes \
+        --net-scale linear \
+        --backup-scale linear \
         --save "${OUT_DIR}/exp2_startup_comparison_s${SEED}.png"
-
-    python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp2_dynamic_s${SEED}.csv" \
-        --labels "Dynamic Parallel (max=0)" \
-        --time-unit minutes \
-        --stacked \
-        --save "${OUT_DIR}/exp2_dynamic_stacked_s${SEED}.png"
 
 
     echo ""
@@ -128,6 +127,8 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp3_asym_max0_s${SEED}.csv" \
         --labels "1 Stream (max=1)" "2 Streams (max=2)" "Dynamic Saturation (max=0)" \
         --time-unit days \
+        --no-net \
+        --backup-scale linear \
         --save "${OUT_DIR}/exp3_asymmetric_parallelism_s${SEED}.png"
 
 
@@ -154,6 +155,8 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp4_copies3_s${SEED}.csv" \
         --labels "copies = 1" "copies = 2" "copies = 3" \
         --time-unit days \
+        --no-net \
+        --backup-scale linear \
         --save "${OUT_DIR}/exp4_replication_tradeoff_s${SEED}.png"
 
 
@@ -182,6 +185,8 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp5_rep_n10_c2_s${SEED}.csv" \
         --labels "Erasure Coding (n=20, k=8, copies=1)" "Replication + EC (n=10, k=8, copies=2)" \
         --time-unit days \
+        --net-scale logit \
+        --backup-scale logit \
         --save "${OUT_DIR}/exp5_ec_vs_replication_s${SEED}.png"
 
 
@@ -206,8 +211,10 @@ for SEED in 67 104 314 404 420; do
     python3 -m p2p_backup.plot_backup \
         "${OUT_DIR}/exp6_policy_random_s${SEED}.csv" \
         "${OUT_DIR}/exp6_policy_smart_s${SEED}.csv" \
-        --labels "Random Selection" "Smart Score (Availability x Durability x Speed)" \
+        --labels "Random Selection" "Smart Score" \
         --time-unit days \
+        --net-scale logit \
+        --backup-scale logit \
         --save "${OUT_DIR}/exp6_peer_selection_s${SEED}.png"
 
 done

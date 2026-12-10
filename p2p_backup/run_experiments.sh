@@ -48,7 +48,7 @@ for SEED in 67 104 314 404 420; do
     echo "Experiment 2: Initial Startup Transient (Single vs Dynamic)"
     echo "============================================================"
     python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
-        --max-t "2 hours" \
+        --max-t "1 hour" \
         --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 1 \
@@ -56,7 +56,7 @@ for SEED in 67 104 314 404 420; do
         --csv "${OUT_DIR}/exp2_single_2h_s${SEED}.csv"
 
     python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
-        --max-t "2 hours" \
+        --max-t "1 hour" \
         --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 0 \

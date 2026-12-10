@@ -9,69 +9,96 @@ cd "${REPO_ROOT}"
 OUT_DIR="p2p_backup/results"
 mkdir -p "${OUT_DIR}"
 
-SEED=67
-
 for SEED in 67 104 314 404 420; do
+    echo ""
     echo "============================================================"
     echo "Experiments with seed ${SEED}"
     echo "============================================================"
 
+    echo ""
     echo "============================================================"
-    echo "Experiment 1: P2P vs Client-Server Architecture (10 years)"
+    echo "Experiment 1a: P2P vs Client-Server Startup (2 hours)"
     echo "============================================================"
     python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
-        --max-t "10 years" \
-        --monitor-interval "7 days" \
+        --max-t "2 hours" \
+        --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1_p2p_10y_s${SEED}.csv"
+        --csv "${OUT_DIR}/exp1a_p2p_startup_s${SEED}.csv"
 
     python3 -m p2p_backup.storage p2p_backup/client_server.cfg \
-        --max-t "10 years" \
-        --monitor-interval "7 days" \
+        --max-t "2 hours" \
+        --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1_cs_10y_s${SEED}.csv"
+        --csv "${OUT_DIR}/exp1a_cs_startup_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp1_p2p_10y_s${SEED}.csv" \
-        "${OUT_DIR}/exp1_cs_10y_s${SEED}.csv" \
+        "${OUT_DIR}/exp1a_p2p_startup_s${SEED}.csv" \
+        "${OUT_DIR}/exp1a_cs_startup_s${SEED}.csv" \
         --labels "P2P (copies=2)" "Client-Server (copies=1)" \
-        --time-unit years \
-        --save "${OUT_DIR}/exp1_arch_comparison_s${SEED}.png"
+        --time-unit minutes \
+        --save "${OUT_DIR}/exp1a_arch_startup_s${SEED}.png"
+
+    echo ""
+    echo "============================================================"
+    echo "Experiment 1b: P2P vs Client-Server Long-Term Churn (2 years)"
+    echo "============================================================"
+    python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
+        --max-t "2 years" \
+        --monitor-interval "2 days" \
+        --seed "${SEED}" \
+        --max-uploads 0 \
+        --max-downloads 0 \
+        --csv "${OUT_DIR}/exp1b_p2p_2y_s${SEED}.csv"
+
+    python3 -m p2p_backup.storage p2p_backup/client_server.cfg \
+        --max-t "2 years" \
+        --monitor-interval "2 days" \
+        --seed "${SEED}" \
+        --max-uploads 0 \
+        --max-downloads 0 \
+        --csv "${OUT_DIR}/exp1b_cs_2y_s${SEED}.csv"
+
+    python3 -m p2p_backup.plot_backup \
+        "${OUT_DIR}/exp1b_p2p_2y_s${SEED}.csv" \
+        "${OUT_DIR}/exp1b_cs_2y_s${SEED}.csv" \
+        --labels "P2P (copies=2)" "Client-Server (copies=1)" \
+        --time-unit days \
+        --save "${OUT_DIR}/exp1b_arch_churn_s${SEED}.png"
 
 
     echo ""
     echo "============================================================"
     echo "Experiment 2: Initial Startup Transient (Single vs Dynamic)"
     echo "============================================================"
-    python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
-        --max-t "1 hour" \
+    python3 -m p2p_backup.storage p2p_backup/startup_asym.cfg \
+        --max-t "130 minutes" \
         --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 1 \
         --max-downloads 1 \
-        --csv "${OUT_DIR}/exp2_single_2h_s${SEED}.csv"
+        --csv "${OUT_DIR}/exp2_single_s${SEED}.csv"
 
-    python3 -m p2p_backup.storage p2p_backup/p2p.cfg \
-        --max-t "1 hour" \
+    python3 -m p2p_backup.storage p2p_backup/startup_asym.cfg \
+        --max-t "130 minutes" \
         --monitor-interval "1 minute" \
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp2_dynamic_2h_s${SEED}.csv"
+        --csv "${OUT_DIR}/exp2_dynamic_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp2_single_2h_s${SEED}.csv" \
-        "${OUT_DIR}/exp2_dynamic_2h_s${SEED}.csv" \
+        "${OUT_DIR}/exp2_single_s${SEED}.csv" \
+        "${OUT_DIR}/exp2_dynamic_s${SEED}.csv" \
         --labels "Single Stream (max=1)" "Dynamic Parallel (max=0)" \
         --time-unit minutes \
         --save "${OUT_DIR}/exp2_startup_comparison_s${SEED}.png"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp2_dynamic_2h_s${SEED}.csv" \
+        "${OUT_DIR}/exp2_dynamic_s${SEED}.csv" \
         --labels "Dynamic Parallel (max=0)" \
         --time-unit minutes \
         --stacked \
@@ -87,8 +114,8 @@ for SEED in 67 104 314 404 420; do
     for MAX_CONC in 1 2 0; do
         echo "--- Running asymmetric workload with max_uploads=${MAX_CONC}, max_downloads=${MAX_CONC} ---"
         python3 -m p2p_backup.storage "${ASYM_CFG}" \
-            --max-t "60 days" \
-            --monitor-interval "6 hours" \
+            --max-t "14 days" \
+            --monitor-interval "30 minutes" \
             --seed "${SEED}" \
             --max-uploads "${MAX_CONC}" \
             --max-downloads "${MAX_CONC}" \
@@ -113,8 +140,8 @@ for SEED in 67 104 314 404 420; do
 
         echo "--- Running high-churn workload with copies=${COPIES} ---"
         python3 -m p2p_backup.storage "${CHURN_CFG}" \
-            --max-t "5 years" \
-            --monitor-interval "7 days" \
+            --max-t "2 years" \
+            --monitor-interval "2 days" \
             --seed "${SEED}" \
             --max-uploads 0 \
             --max-downloads 0 \
@@ -126,7 +153,7 @@ for SEED in 67 104 314 404 420; do
         "${OUT_DIR}/exp4_copies2_s${SEED}.csv" \
         "${OUT_DIR}/exp4_copies3_s${SEED}.csv" \
         --labels "copies = 1" "copies = 2" "copies = 3" \
-        --time-unit years \
+        --time-unit days \
         --save "${OUT_DIR}/exp4_replication_tradeoff_s${SEED}.png"
 
 
@@ -134,18 +161,17 @@ for SEED in 67 104 314 404 420; do
     echo "============================================================"
     echo "Experiment 5: Erasure Coding vs Replication"
     echo "============================================================"
-
     python3 -m p2p_backup.storage "p2p_backup/ec_n20_c1.cfg" \
-        --max-t "1 year" \
-        --monitor-interval "2 days" \
+        --max-t "180 days" \
+        --monitor-interval "1 day" \
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
         --csv "${OUT_DIR}/exp5_ec_n20_c1_s${SEED}.csv"
 
     python3 -m p2p_backup.storage "p2p_backup/rep_n10_c2.cfg" \
-        --max-t "1 year" \
-        --monitor-interval "2 days" \
+        --max-t "180 days" \
+        --monitor-interval "1 day" \
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
@@ -158,6 +184,7 @@ for SEED in 67 104 314 404 420; do
         --time-unit days \
         --save "${OUT_DIR}/exp5_ec_vs_replication_s${SEED}.png"
 
+
     echo ""
     echo "============================================================"
     echo "Experiment 6: Peer Selection Policy (Random vs Smart)"
@@ -167,8 +194,8 @@ for SEED in 67 104 314 404 420; do
     for POLICY in random smart; do
         echo "--- Running heterogeneous workload with peer_policy=${POLICY} ---"
         python3 -m p2p_backup.storage "${HETERO_CFG}" \
-            --max-t "2 years" \
-            --monitor-interval "3 days" \
+            --max-t "1 year" \
+            --monitor-interval "2 days" \
             --seed "${SEED}" \
             --max-uploads 0 \
             --max-downloads 0 \

@@ -7,7 +7,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
 OUT_DIR="p2p_backup/results"
-mkdir -p "${OUT_DIR}"
+CSV_DIR="${OUT_DIR}/csv"
+PLOT_DIR="${OUT_DIR}/plots"
+mkdir -p "${CSV_DIR}" "${PLOT_DIR}"
 
 for SEED in 67 104 314 404 420; do
     echo ""
@@ -25,7 +27,7 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1a_p2p_startup_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp1a_p2p_startup_s${SEED}.csv"
 
     python3 -m p2p_backup.storage p2p_backup/client_server.cfg \
         --max-t "2 hours" \
@@ -33,16 +35,16 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1a_cs_startup_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp1a_cs_startup_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp1a_p2p_startup_s${SEED}.csv" \
-        "${OUT_DIR}/exp1a_cs_startup_s${SEED}.csv" \
+        "${CSV_DIR}/exp1a_p2p_startup_s${SEED}.csv" \
+        "${CSV_DIR}/exp1a_cs_startup_s${SEED}.csv" \
         --labels "P2P (copies=2)" "Client-Server (copies=1)" \
         --time-unit minutes \
         --net-scale logit \
         --backup-scale linear \
-        --save "${OUT_DIR}/exp1a_arch_startup_s${SEED}.png"
+        --save "${PLOT_DIR}/exp1a_arch_startup_s${SEED}.png"
 
     echo ""
     echo "============================================================"
@@ -54,7 +56,7 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1b_p2p_2y_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp1b_p2p_2y_s${SEED}.csv"
 
     python3 -m p2p_backup.storage p2p_backup/client_server.cfg \
         --max-t "2 years" \
@@ -62,16 +64,16 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp1b_cs_2y_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp1b_cs_2y_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp1b_p2p_2y_s${SEED}.csv" \
-        "${OUT_DIR}/exp1b_cs_2y_s${SEED}.csv" \
+        "${CSV_DIR}/exp1b_p2p_2y_s${SEED}.csv" \
+        "${CSV_DIR}/exp1b_cs_2y_s${SEED}.csv" \
         --labels "P2P (copies=2)" "Client-Server (copies=1)" \
         --time-unit days \
         --net-scale logit \
         --backup-scale linear \
-        --save "${OUT_DIR}/exp1b_arch_churn_s${SEED}.png"
+        --save "${PLOT_DIR}/exp1b_arch_churn_s${SEED}.png"
 
 
     echo ""
@@ -84,7 +86,7 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 1 \
         --max-downloads 1 \
-        --csv "${OUT_DIR}/exp2_single_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp2_single_s${SEED}.csv"
 
     python3 -m p2p_backup.storage p2p_backup/startup_asym.cfg \
         --max-t "130 minutes" \
@@ -92,16 +94,16 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp2_dynamic_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp2_dynamic_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp2_single_s${SEED}.csv" \
-        "${OUT_DIR}/exp2_dynamic_s${SEED}.csv" \
+        "${CSV_DIR}/exp2_single_s${SEED}.csv" \
+        "${CSV_DIR}/exp2_dynamic_s${SEED}.csv" \
         --labels "Single Stream (max=1)" "Dynamic Parallel (max=0)" \
         --time-unit minutes \
         --net-scale linear \
         --backup-scale linear \
-        --save "${OUT_DIR}/exp2_startup_comparison_s${SEED}.png"
+        --save "${PLOT_DIR}/exp2_startup_comparison_s${SEED}.png"
 
 
     echo ""
@@ -118,18 +120,18 @@ for SEED in 67 104 314 404 420; do
             --seed "${SEED}" \
             --max-uploads "${MAX_CONC}" \
             --max-downloads "${MAX_CONC}" \
-            --csv "${OUT_DIR}/exp3_asym_max${MAX_CONC}_s${SEED}.csv"
+            --csv "${CSV_DIR}/exp3_asym_max${MAX_CONC}_s${SEED}.csv"
     done
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp3_asym_max1_s${SEED}.csv" \
-        "${OUT_DIR}/exp3_asym_max2_s${SEED}.csv" \
-        "${OUT_DIR}/exp3_asym_max0_s${SEED}.csv" \
+        "${CSV_DIR}/exp3_asym_max1_s${SEED}.csv" \
+        "${CSV_DIR}/exp3_asym_max2_s${SEED}.csv" \
+        "${CSV_DIR}/exp3_asym_max0_s${SEED}.csv" \
         --labels "1 Stream (max=1)" "2 Streams (max=2)" "Dynamic Saturation (max=0)" \
         --time-unit days \
         --no-net \
         --backup-scale linear \
-        --save "${OUT_DIR}/exp3_asymmetric_parallelism_s${SEED}.png"
+        --save "${PLOT_DIR}/exp3_asymmetric_parallelism_s${SEED}.png"
 
 
     echo ""
@@ -146,18 +148,18 @@ for SEED in 67 104 314 404 420; do
             --seed "${SEED}" \
             --max-uploads 0 \
             --max-downloads 0 \
-            --csv "${OUT_DIR}/exp4_copies${COPIES}_s${SEED}.csv"
+            --csv "${CSV_DIR}/exp4_copies${COPIES}_s${SEED}.csv"
     done
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp4_copies1_s${SEED}.csv" \
-        "${OUT_DIR}/exp4_copies2_s${SEED}.csv" \
-        "${OUT_DIR}/exp4_copies3_s${SEED}.csv" \
+        "${CSV_DIR}/exp4_copies1_s${SEED}.csv" \
+        "${CSV_DIR}/exp4_copies2_s${SEED}.csv" \
+        "${CSV_DIR}/exp4_copies3_s${SEED}.csv" \
         --labels "copies = 1" "copies = 2" "copies = 3" \
         --time-unit days \
         --no-net \
         --backup-scale linear \
-        --save "${OUT_DIR}/exp4_replication_tradeoff_s${SEED}.png"
+        --save "${PLOT_DIR}/exp4_replication_tradeoff_s${SEED}.png"
 
 
     echo ""
@@ -170,7 +172,7 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp5_ec_n20_c1_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp5_ec_n20_c1_s${SEED}.csv"
 
     python3 -m p2p_backup.storage "p2p_backup/rep_n10_c2.cfg" \
         --max-t "180 days" \
@@ -178,16 +180,16 @@ for SEED in 67 104 314 404 420; do
         --seed "${SEED}" \
         --max-uploads 0 \
         --max-downloads 0 \
-        --csv "${OUT_DIR}/exp5_rep_n10_c2_s${SEED}.csv"
+        --csv "${CSV_DIR}/exp5_rep_n10_c2_s${SEED}.csv"
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp5_ec_n20_c1_s${SEED}.csv" \
-        "${OUT_DIR}/exp5_rep_n10_c2_s${SEED}.csv" \
+        "${CSV_DIR}/exp5_ec_n20_c1_s${SEED}.csv" \
+        "${CSV_DIR}/exp5_rep_n10_c2_s${SEED}.csv" \
         --labels "Erasure Coding (n=20, k=8, copies=1)" "Replication + EC (n=10, k=8, copies=2)" \
         --time-unit days \
         --net-scale logit \
         --backup-scale logit \
-        --save "${OUT_DIR}/exp5_ec_vs_replication_s${SEED}.png"
+        --save "${PLOT_DIR}/exp5_ec_vs_replication_s${SEED}.png"
 
 
     echo ""
@@ -205,19 +207,19 @@ for SEED in 67 104 314 404 420; do
             --max-uploads 0 \
             --max-downloads 0 \
             --peer-policy "${POLICY}" \
-            --csv "${OUT_DIR}/exp6_policy_${POLICY}_s${SEED}.csv"
+            --csv "${CSV_DIR}/exp6_policy_${POLICY}_s${SEED}.csv"
     done
 
     python3 -m p2p_backup.plot_backup \
-        "${OUT_DIR}/exp6_policy_random_s${SEED}.csv" \
-        "${OUT_DIR}/exp6_policy_smart_s${SEED}.csv" \
+        "${CSV_DIR}/exp6_policy_random_s${SEED}.csv" \
+        "${CSV_DIR}/exp6_policy_smart_s${SEED}.csv" \
         --labels "Random Selection" "Smart Score" \
         --time-unit days \
         --net-scale logit \
         --backup-scale logit \
-        --save "${OUT_DIR}/exp6_peer_selection_s${SEED}.png"
+        --save "${PLOT_DIR}/exp6_peer_selection_s${SEED}.png"
 
 done
 
 echo ""
-echo "All experiments and plots completed! Outputs saved in ${OUT_DIR}/"
+echo "All experiments and plots completed! CSVs saved in ${CSV_DIR}/ and plots in ${PLOT_DIR}/"

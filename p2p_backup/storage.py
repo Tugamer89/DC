@@ -175,11 +175,11 @@ class Backup(Simulation):
         """Collect transfers and endpoints reachable in the bipartite contention graph."""
         visited_up: set[Node] = {uploader}
         visited_down: set[Node] = {downloader}
-        queue: list[tuple[Node, bool]] = [(uploader, True), (downloader, False)]
+        stack: list[tuple[Node, bool]] = [(uploader, True), (downloader, False)]
         component_transfers: set[Transfer] = set()
 
-        while queue:
-            node, is_up = queue.pop()
+        while stack:
+            node, is_up = stack.pop()
             if is_up:
                 edges = [(t, t.downloader) for t in node.current_uploads]
                 visited = visited_down
@@ -193,7 +193,7 @@ class Backup(Simulation):
                 component_transfers.add(transfer)
                 if peer not in visited:
                     visited.add(peer)
-                    queue.append((peer, not is_up))
+                    stack.append((peer, not is_up))
 
         for node in visited_up:
             node.used_upload_speed = 0.0

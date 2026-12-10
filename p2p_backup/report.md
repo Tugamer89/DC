@@ -2,13 +2,21 @@
 
 ## Motivation and Research Questions
 
-The baseline simulator exhibits significant limitations compared to real world decentralized storage systems: it restricts each fragment to a single remote copy, serializes network transfers to at most one upload and one download per node, and selects storage peers uniformly at random.
+The baseline simulator exhibits significant limitations compared to real-world decentralized storage systems: it restricts each fragment to a single remote copy, serializes network transfers to at most one upload and one download per node, and selects storage peers uniformly at random.
 
-This extension introduces multi-copy redundancy, parallel transfers governed by dynamic max-min fair bandwidth allocation, a heuristic peer selection policy, and a continuous metrics monitoring subsystem to answer three research questions:
+To bridge this gap, our extension introduces multi-copy redundancy, parallel transfers governed by dynamic *max-min fair* bandwidth allocation, a heuristic peer selection policy (`smart`), and a continuous metrics monitoring subsystem. Specifically, this work investigates three research questions:
 
-* **Parallelism and Bandwidth Saturation:** How effectively do dynamic parallel transfers regulated by *max-min fair* allocation reduce the initial network protection time (*startup time*) and improve bandwidth utilization compared to single-stream transfers, particularly in topologies with asymmetric link capacities?
-* **Replication Factor vs. Erasure Coding:** Given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$), which strategy provides stronger resilience against permanent data loss under high *churn* and irreversible node failures: maintaining multiple full replicas of each fragment ($\text{copies} > 1$) or increasing the Erasure Coding expansion factor ($n$ larger with $\text{copies} = 1$)?
-* **Smart Peer Selection:** In heterogeneous networks comprising both highly reliable nodes and volatile peers, to what extent does a selection policy combining availability, durability, and estimated restore throughput (`smart`) reduce permanent data loss and wasted bandwidth compared to random selection (`random`)?
+* **1. Parallelism and Bandwidth Saturation (Experiments 1a, 2, 3)**
+  * *Research Question:* How effectively do dynamic parallel transfers regulated by *max-min fair* allocation reduce initial data protection latency (*startup time*) and improve aggregate bandwidth utilization compared to single-stream transfers, particularly in topologies with asymmetric link capacities?
+  * *Why It Is Relevant:* Real-world residential and edge nodes typically exhibit strongly asymmetric uplink/downlink ratios and heterogeneous capacities. Under single-stream scheduling, a fast uploader is artificially throttled by a slower receiver's download limit, leaving substantial network capacity idle and prolonging the initial vulnerability window before backups are safely distributed.
+
+* **2. Multi-Replica Redundancy vs. Erasure Coding (Experiments 1b, 4, 5)**
+  * *Research Question:* Under sustained *churn* and irreversible node failures, how much durability does multi-replica redundancy ($\text{copies} > 1$) gain over single-copy P2P and Client-Server baselines, and—given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$)—is it more resilient to maintain multiple replicas per fragment ($\text{copies} > 1$) or to increase the Erasure Coding expansion factor (larger $n$ with $\text{copies} = 1$)?
+  * *Why It Is Relevant:* Unlike datacenter storage, decentralized backup systems rely on transient participants that disconnect daily and fail permanently. Determining how to allocate a fixed storage and bandwidth budget between fragment dispersion ($n/k$) and block-level replication (`copies`)—while keeping background repair overhead sustainable—is a central design trade-off in fault-tolerant storage systems.
+
+* **3. Heuristic Peer Selection in Heterogeneous Networks (Experiment 6)**
+  * *Research Question:* In heterogeneous networks comprising both highly reliable nodes and volatile peers, to what extent does a selection policy combining availability, durability, and estimated restore throughput (`smart`) reduce permanent data loss and wasted bandwidth compared to uniform random selection (`random`)?
+  * *Why It Is Relevant:* Volunteer and hybrid P2P networks rarely consist of homogeneous hosts; uptime, mean lifetime, and link bandwidth vary by orders of magnitude. Naive random placement treats stable nodes and highly transient peers identically, leading to frequent mid-transfer disconnections (wasted bandwidth) and correlated replica losses before recovery can complete.
 
 ## Architecture and Implementation Details
 
@@ -41,7 +49,7 @@ During **backup** (both push in `schedule_next_upload` and pull in `schedule_nex
 $$\frac{b_{\text{held}}(\text{owner}, p) + b_{\text{inflight}}(\text{owner}, p) + 1}{\text{score}(p)},$$
 balancing cross-peer dispersion against peer reliability so that replicas are concentrated on stable, long-lived nodes without placing duplicate copies of the same block on a single host.
 
-During **restore**, the recovering node selects the online holder with the highest `peer_score` (`max(available_peers, key=self.peer_score)`), minimizing both recovery duration and the probability of mid-transfer disconnection.
+During **restore**, when the recovering node pulls missing fragments (`schedule_next_download`), it selects the online holder with the highest `peer_score` (`max(shuffled(available_peers), key=self.peer_score)`), minimizing both recovery duration and the probability of mid-transfer disconnection (whereas push-initiated restores in `schedule_next_upload` dispatch blocks opportunistically as holders become available).
 
 ### Periodic Metrics Monitoring
 

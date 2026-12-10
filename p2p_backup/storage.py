@@ -66,6 +66,10 @@ class Backup(Simulation):
         self.restore_bytes: float = 0.0
         self.wasted_bytes: float = 0.0
         
+        self.monitored_backup_bytes: float = 0.0
+        self.monitored_restore_bytes: float = 0.0
+        self.monitored_wasted_bytes: float = 0.0
+        
         self.startup_time: float | None = None
         self.active_transfers: set[Transfer] = set()
 
@@ -88,8 +92,17 @@ class Backup(Simulation):
         if not transfer.is_active:
             return
         
+        sent = transfer.current_bytes(self.t) if canceled else float(transfer.block_size)
+        unaccounted = max(0.0, sent - transfer.snapshot_bytes)
+        transfer.snapshot_bytes = sent
+        
         if canceled:
-            self.wasted_bytes += transfer.current_bytes(self.t)
+            self.wasted_bytes += sent
+            self.monitored_wasted_bytes += unaccounted
+        elif transfer.is_restore:
+            self.monitored_restore_bytes += unaccounted
+        else:
+            self.monitored_backup_bytes += unaccounted
 
         transfer.is_active = False
         self.active_transfers.discard(transfer)
@@ -187,7 +200,7 @@ class Backup(Simulation):
         for node in visited_down:
             node.used_download_speed = 0.0
 
-        return component_transfers, visited_up, visited_down   
+        return component_transfers, visited_up, visited_down
 
     def check_perm_data_loss(self, node: 'Node'):
         if node.n == 0 or node.data_lost:
@@ -258,7 +271,7 @@ class Node:
         self.failed: bool = False
 
         # size of each block
-        self.block_size: int = self.data_size // self.k if self.k > 0 else 0
+        self.block_size: int = self.data_size // self.n if self.n > 0 else 0
 
         # amount of free space for others' data -- note we always leave enough space for our n blocks
         self.free_space: int = self.storage_size - self.block_size * self.n
@@ -285,6 +298,7 @@ class Node:
 
         self.data_lost: bool = False
         self.first_backup_time: float | None = None
+        self.session_id: int = 0
 
     def remaining_upload_speed(self) -> float:
         return max(0.0, self.upload_speed - self.used_upload_speed)
@@ -331,7 +345,7 @@ class Node:
         candidates = [
             (len(peers) + ongoing_backup[block_id], block_id)
             for block_id, (held_locally, peers) in enumerate(zip(self.local_blocks, self.backed_up_blocks))
-            if held_locally 
+            if held_locally
             and len(peers) + ongoing_backup[block_id] < self.copies
         ]
 
@@ -357,8 +371,8 @@ class Node:
                 if peer.can_download():
                     ongoing = peer.ongoing_restore_blocks()
                     missing_blocks = [
-                        b_id for b_id in block_ids 
-                        if not peer.local_blocks[b_id] 
+                        b_id for b_id in block_ids
+                        if not peer.local_blocks[b_id]
                         and b_id not in ongoing
                     ]
                     if missing_blocks:
@@ -381,7 +395,7 @@ class Node:
                 peer for peer in shuffled(sim.nodes)
                 if peer is not self
                 and peer.can_download()
-                and peer not in excluded_peers 
+                and peer not in excluded_peers
                 and peer.free_space >= self.block_size + sum(
                     t.block_size for t in peer.current_downloads
                 )
@@ -389,9 +403,12 @@ class Node:
             # prefer the peer that holds fewer blocks of self
             eligible_peers.sort(
                 key=lambda p: (
-                    len(p.remote_blocks_held.get(self, ()))
-                    + sum(1 for t in self.current_uploads if not t.is_restore and t.downloader is p), 
-                    - self.peer_score(p) if sim.peer_policy == "smart" else 0.0
+                    (
+                        len(p.remote_blocks_held.get(self, ()))
+                        + sum(1 for t in self.current_uploads if not t.is_restore and t.downloader is p)
+                        + 1
+                    )
+                    / (max(self.peer_score(p), 1e-12) if sim.peer_policy == "smart" else 1.0)
                 )
             )
 
@@ -441,20 +458,26 @@ class Node:
             ]
 
             eligible_uploaders.sort(
-                key = lambda p: (
-                    len(self.remote_blocks_held.get(p, ()))
-                    + sum(1 for t in self.current_downloads if not t.is_restore and t.uploader is p)
+                key=lambda p: (
+                    (
+                        len(self.remote_blocks_held.get(p, ()))
+                        + sum(1 for t in self.current_downloads if not t.is_restore and t.uploader is p)
+                        + 1
+                    )
+                    / (max(p.peer_score(self), 1e-12) if sim.peer_policy == "smart" else 1.0)
                 )
             )
 
             for peer in eligible_uploaders:
-                pending_holders = [
-                    len(peer.ongoing_backup_peers(b_id)) for b_id in range(peer.n) 
+                pending_peers = [
+                    peer.ongoing_backup_peers(b_id) for b_id in range(peer.n)
                 ]
                 candidate_blocks = [
-                    (len(holders) + pending_holders[b_id], b_id)
+                    (len(holders) + len(pending_peers[b_id]), b_id)
                     for b_id, (held_locally, holders) in enumerate(zip(peer.local_blocks, peer.backed_up_blocks))
-                    if held_locally and len(holders) + pending_holders[b_id] < peer.copies and self not in holders
+                    if held_locally
+                    and len(holders) + len(pending_peers[b_id]) < peer.copies
+                    and self not in holders | pending_peers[b_id]
                 ]
 
                 if candidate_blocks:
@@ -489,20 +512,23 @@ class NodeEvent(Event):
         raise NotImplementedError
 
 
+@dataclass
 class Online(NodeEvent):
     """A node goes online."""
+    
+    session_id: int = 0
 
     def process(self, sim: Simulation):
         assert isinstance(sim, Backup)
         node = self.node
-        if node.online or node.failed:
+        if node.online or node.failed or self.session_id != node.session_id:
             return
         node.online = True
         # schedule next upload and download
         node.schedule_next_upload(sim)
         node.schedule_next_download(sim)
         # schedule the next offline event
-        sim.schedule(exp_rv(node.average_uptime), Offline(node))
+        sim.schedule(exp_rv(node.average_uptime), Offline(node, node.session_id))
 
 
 class Recover(Online):
@@ -513,6 +539,7 @@ class Recover(Online):
         node = self.node
         sim.log_info(f"{node} recovers")
         node.failed = False
+        self.session_id = node.session_id
         super().process(sim)
         sim.schedule(exp_rv(node.average_lifetime), Fail(node))
 
@@ -537,18 +564,21 @@ class Disconnection(NodeEvent):
             sim.remove_transfer(transfer, True)
 
 
+@dataclass
 class Offline(Disconnection):
     """A node goes offline."""
+    
+    session_id: int = 0
 
     def process(self, sim: Simulation):
         assert isinstance(sim, Backup)
         node = self.node
-        if node.failed or not node.online:
+        if node.failed or not node.online or self.session_id != node.session_id:
             return
         assert node.online
         self.disconnect(sim)
         # schedule the next online event
-        sim.schedule(exp_rv(self.node.average_downtime), Online(node))
+        sim.schedule(exp_rv(self.node.average_downtime), Online(node, node.session_id))
 
 
 class Fail(Disconnection):
@@ -559,6 +589,7 @@ class Fail(Disconnection):
         sim.log_info(f"{self.node} fails")
         self.disconnect(sim)
         node = self.node
+        node.session_id += 1
         node.failed = True
         node.local_blocks = [False] * node.n  # lose all local data
         sim.check_perm_data_loss(node)
@@ -592,6 +623,7 @@ class Transfer:
     speed: float = 0.0
     version: int = 0
     is_active: bool = True
+    snapshot_bytes: float = 0.0
 
     def __post_init__(self):
         assert self.uploader is not self.downloader
@@ -600,9 +632,9 @@ class Transfer:
         if not self.is_active:
             return self.bytes_transferred
         return min(
-            self.block_size, 
+            self.block_size,
             self.bytes_transferred + self.speed * (now - self.last_update_time)
-        ) 
+        )
 
     def remaining_bytes(self, now: float) -> float:
         return max(
@@ -696,23 +728,20 @@ class MonitorBackup(Event):
         self.last_snapshot: TrafficSnapshot | None = None
 
     def _take_snapshot(self, sim: Backup) -> TrafficSnapshot:
-        ongoing_backup = sum(
-            t.current_bytes(sim.t)
-            for t in sim.active_transfers
-            if not t.is_restore
-        )
-
-        ongoing_restore = sum(
-            t.current_bytes(sim.t)
-            for t in sim.active_transfers
-            if t.is_restore
-        )
+        for transfer in sim.active_transfers:
+            current = transfer.current_bytes(sim.t)
+            delta = max(0.0, current - transfer.snapshot_bytes)
+            transfer.snapshot_bytes = current
+            if transfer.is_restore:
+                sim.monitored_restore_bytes += delta
+            else:
+                sim.monitored_backup_bytes += delta
 
         return TrafficSnapshot(
             sim.t,
-            sim.backup_bytes + ongoing_backup,
-            sim.restore_bytes + ongoing_restore,
-            sim.wasted_bytes,
+            sim.monitored_backup_bytes,
+            sim.monitored_restore_bytes,
+            sim.monitored_wasted_bytes,
         )
 
     def _write_metrics(self, sim: Backup, prev: TrafficSnapshot, cur: TrafficSnapshot):

@@ -132,7 +132,7 @@ Finally, we evaluate the full $4 \times 3$ matrix of load balancing (`sm` $d=1$,
 In accordance with the guidelines, we declare that we exclusively used **Gemini 4 Hydrogen** (standard web interface) according to the following process:
 
 1. **Report drafting and formatting:** Given the substantial architectural and algorithmic complexity of the simulator extensions, we deliberately chose to dedicate the vast majority of our time and attention to designing, implementing, debugging, and validating the source code and experiments. To optimize our workflow, we used the LLM to draft, organize, and format the prose and Markdown/LaTeX sections of this report starting from our complete codebase, raw experimental outputs, and personal analytical notes. Every section of the report was subsequently reviewed, cross-checked against our simulation data, and refined by us.
-2. **Data visualization:** Guidance on configuring `matplotlib` parameters.
+2. **Experiment execution and plotting scripts:** Based on the experimental scenarios and parameters designed by us, the optimized parallel batch execution runner (`run_experiments.sh`) and the aggregation/plotting script (`plot_queues.py`) used to run the multi-seed simulations and generate the `matplotlib` figures were written by the LLM, and subsequently verified and executed by us.
 3. **Post-writing code review:** Qualitative review of our already-written code from a software engineering perspective (readability, edge-case verification in preemption versioning, and structural cleanliness).
 
 ## Post-Peer-Review Revisions

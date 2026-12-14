@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import math
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
@@ -227,10 +226,10 @@ def plot_exp2_qlen_tail(raw_dir: Path, seeds: list[int]) -> Figure:
     return fig
 
 
-def plot_exp3_scheduling(raw_dir: Path, seeds: list[int], scale: ScaleMode) -> tuple[Figure, str]:
+def plot_exp3_scheduling(raw_dir: Path, seeds: list[int]) -> tuple[Figure, str]:
     """Experiment 3: Scheduling disciplines (FIFO, SJF, SRPT) under sm(d=2) vs scq."""
     lambdas = [0.7, 0.85, 0.9, 0.95]
-    arch_configs = [("sm", "Supermarket ($d=2$)"), ("scq", "Single Central Queue (`scq`)")]
+    arch_configs = [("sm", "Supermarket ($d=2$)"), ("scq", "Single Central Queue (scq)")]
 
     fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2), sharey=True, constrained_layout=True)
 
@@ -275,10 +274,11 @@ def plot_exp3_scheduling(raw_dir: Path, seeds: list[int], scale: ScaleMode) -> t
             ax,
             lb_title,
             "Arrival rate per server ($\\lambda$)",
-            f"Mean time in system $W$ ({scale} scale)" if ax is axes[0] else "",
-            scale=scale,
+            "Mean time in system $W$ (linear scale)" if ax is axes[0] else "",
+            scale="linear",
         )
         ax.set_xticks(lambdas)
+        ax.set_ylim(0.8, 4.2)
         ax.legend(loc="upper left")
 
     fig.suptitle("Scheduling Policies Under High Utilization ($n=20, \\mu=1.0$, Exponential Workload)")
@@ -291,7 +291,12 @@ def plot_exp4_weibull(raw_dir: Path, seeds: list[int], scale: ScaleMode) -> tupl
 
     # Panel A: Job size shape k_size (ordered from lowest variance to heaviest tail)
     size_shapes = [2.0, 1.0, 0.7, 0.5]
-    size_labels = ["$k=2.0$\n(Low Var.)", "$k=1.0$\n(Exp)", "$k=0.7$\n(Moderate)", "$k=0.5$\n(Heavy Tail)"]
+    size_labels = [
+        "$k_{\\text{size}}=2.0$\n(Low Var.)",
+        "$k_{\\text{size}}=1.0$\n(Exp)",
+        "$k_{\\text{size}}=0.7$\n(Moderate)",
+        "$k_{\\text{size}}=0.5$\n(Heavy Tail)",
+    ]
     x_size = np.arange(len(size_shapes))
     width_a = 0.25
 
@@ -329,7 +334,7 @@ def plot_exp4_weibull(raw_dir: Path, seeds: list[int], scale: ScaleMode) -> tupl
 
     _style_axis(
         ax_size,
-        "(a) Service-Time Tail ($k_{\\text{arr}}=1.0$, `sm` $d=2$)",
+        "(a) Service-Time Tail ($k_{\\text{arr}}=1.0$, sm $d=2$)",
         "Job-size Weibull shape $k_{\\text{size}}$",
         f"Mean time in system $W$ ({scale} scale)",
         scale=scale,
@@ -475,7 +480,7 @@ def main() -> None:
     fig2 = plot_exp2_qlen_tail(args.raw_dir, args.seeds)
     fig2.savefig(args.plot_dir / "exp2_qlen_tail.png", dpi=150)
 
-    fig3, table3 = plot_exp3_scheduling(args.raw_dir, args.seeds, args.scale)
+    fig3, table3 = plot_exp3_scheduling(args.raw_dir, args.seeds)
     fig3.savefig(args.plot_dir / "exp3_scheduling.png", dpi=150)
 
     fig4, table4 = plot_exp4_weibull(args.raw_dir, args.seeds, args.scale)

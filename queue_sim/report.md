@@ -44,8 +44,6 @@ Three traffic regimes were integrated into `Queues.__init__` from `workloads.py`
   This guarantees that the expected value remains constant ($1/(n\lambda)$ for inter-arrivals and $1/\mu$ for job sizes) as the shape parameter $k$ (`--arrival-shape`, `--size-shape`) varies. Values $k < 1$ (e.g., $k = 0.5$) yield heavy-tailed, high-variance distributions, whereas $k > 1$ (e.g., $k = 2.0$) produce more regular, bell-shaped workloads.
 * **LANL Mustang Real Trace (`mustang`):** Parses the *ATLAS/Mustang* cluster dataset (`mustang_release_v1.0beta.csv.gz`), filtering for `COMPLETED` jobs and extracting inter-arrival delays $\Delta t$ from `submit_time` timestamps and total work as $S = (t_{\text{end}} - t_{\text{start}}) \times \text{node\_count}$. The trace is normalized so that mean inter-arrival delay and mean job size match $1/(n\lambda)$ and $1/\mu$, and replayed cyclically via `itertools.cycle`.
 
-
-
 ## Experimental Setup and Reproducibility
 
 To prevent initial transients or single-run randomness from skewing the results, all experiments were conducted under the following setup:
@@ -59,7 +57,7 @@ All simulations, summary tables, and figures can be reproduced automatically in 
 
 ### Experiment 1: Load Balancing Policies Across Arrival Rates
 
-To evaluate the first question, we compare five load balancing strategies &mdash; `sm` ($d=1$, pure random routing), `rr` (Round Robin), `sm` ($d=2$, *Power of Two Choices*), `sm` ($d=5$), and `scq` (Single Central Queue) &mdash; under exponential inter-arrival and service times ($\mu = 1.0$, $n = 20$, `fifo`) as per-server arrival rate $\lambda$ increases from $0.50$ to $0.95$.
+To evaluate load balancing effectiveness across utilization regimes, we compare five load balancing strategies &mdash; `sm` ($d=1$, pure random routing), `rr` (Round Robin), `sm` ($d=2$, *Power of Two Choices*), `sm` ($d=5$), and `scq` (Single Central Queue) &mdash; under exponential inter-arrival and service times ($\mu = 1.0$, $n = 20$, `fifo`) as per-server arrival rate $\lambda$ increases from $0.50$ to $0.95$.
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp1_load_balancing.png" alt="Load balancing policies comparison across arrival rates" width="90%">
@@ -69,7 +67,7 @@ To evaluate the first question, we compare five load balancing strategies &mdash
 **Analysis:** The results confirm theoretical queueing bounds and highlight the architectural trade-off between stateless regularity and state-aware sampling:
 
 * **Baseline validation (`sm` $d=1$):** Purely random routing partitions arrivals into $n$ independent $M/M/1$ queues, matching the analytical curve $W = \frac{1}{\mu - \lambda}$ across all loads ($W = 2.00$ at $\lambda = 0.50$ up to $W \approx 20.0$ at $\lambda = 0.95$).
-* **Variance reduction vs. congestion blindness in Round Robin (`rr`):** Despite being completely state-oblivious, `rr` consistently outperforms `sm` ($d=1$) at every load ($W \approx 1.31$ vs. $2.00$ at $\lambda = 0.50$; $W \approx 10.7$ vs. $20.0$ at $\lambda = 0.95$). By cycling deterministically across $n = 20$ servers, `rr` transforms per-server inter-arrival times from exponential ($C_a^2 = 1$) to Erlang-$20$ ($C_a^2 = 0.05$), nearly halving heavy-traffic delay. However, for $\lambda \ge 0.70$, `rr` falls behind `sm` ($d=2$) ($W \approx 1.93$ vs. $1.63$ at $\lambda = 0.70$, widening to $10.7$ vs. $3.85$ at $\lambda = 0.95$) because cyclic assignment continues sending jobs to servers temporarily blocked by long service times.
+* **Variance reduction vs. congestion blindness in Round Robin (`rr`):** Despite being completely state-oblivious, `rr` consistently outperforms `sm` ($d=1$) at every load ($W \approx 1.31$ vs. $2.00$ at $\lambda = 0.50$; $W \approx 10.7$ vs. $20.0$ at $\lambda = 0.95$). By cycling deterministically across $n = 20$ servers, `rr` spaces out consecutive arrivals to each individual server much more regularly than random routing, drastically reducing per-server inter-arrival variability and nearly halving heavy-traffic delay. However, for $\lambda \ge 0.70$, `rr` falls behind `sm` ($d=2$) ($W \approx 1.93$ vs. $1.63$ at $\lambda = 0.70$, widening to $10.7$ vs. $3.85$ at $\lambda = 0.95$) because cyclic assignment continues sending jobs to servers temporarily blocked by long service times.
 * **The Power of Two Choices (`sm` $d=2$ and $d=5$):** Sampling just $d=2$ queues eliminates more than $80\%$ of the gap between random routing and the centralized lower bound (`scq`) at $\lambda = 0.95$ ($W \approx 3.85$ vs. $1.73$), while $d=5$ tracks `scq` closely across the entire utilization range ($W \approx 2.45$ vs. $1.73$ at $\lambda = 0.95$).
 
 ### Experiment 2: Stationary Queue-Length Tail Decay
@@ -88,7 +86,7 @@ To inspect the underlying mechanism driving Experiment 1, we sample the steady-s
 
 ### Experiment 3: Local Scheduling Disciplines and Preemption (`sm` vs. `scq`)
 
-To answer the second question, we evaluate `fifo`, non-preemptive `sjf`, and preemptive `srpt` across high utilization levels ($\lambda \in \{0.70, 0.85, 0.90, 0.95\}$, $n = 20$, exponential workload) under both decentralized `sm` ($d=2$) and centralized `scq`.
+To evaluate the impact of local scheduling and preemption across queueing architectures, we compare `fifo`, non-preemptive `sjf`, and preemptive `srpt` across high utilization levels ($\lambda \in \{0.70, 0.85, 0.90, 0.95\}$, $n = 20$, exponential workload) under both decentralized `sm` ($d=2$) and centralized `scq`.
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp3_scheduling.png" alt="Comparison of FIFO, SJF, and SRPT scheduling under Supermarket (d=2) and Single Central Queue" width="90%">
@@ -102,7 +100,7 @@ To answer the second question, we evaluate `fifo`, non-preemptive `sjf`, and pre
 
 ### Experiment 4: Sensitivity to Weibull Service Variance and Arrival Burstiness
 
-To isolate the two non-Markovian factors of the third question while preserving identical mean rates ($\lambda = 0.85, \mu = 1.0, n = 20$), we vary the Weibull shape parameter $k$ independently for job sizes (Panel a, with Poisson arrivals $k_{\text{arr}} = 1.0$) and inter-arrival times (Panel b, with exponential job sizes $k_{\text{size}} = 1.0$).
+To isolate the impact of service-time variance and arrival burstiness while preserving identical mean rates ($\lambda = 0.85, \mu = 1.0, n = 20$), we vary the Weibull shape parameter $k$ independently for job sizes (Panel a, with Poisson arrivals $k_{\text{arr}} = 1.0$) and inter-arrival times (Panel b, with exponential job sizes $k_{\text{size}} = 1.0$).
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp4_weibull.png" alt="Sensitivity to Weibull service-time variance and inter-arrival burstiness" width="90%">
@@ -111,8 +109,8 @@ To isolate the two non-Markovian factors of the third question while preserving 
 
 **Analysis:** The two panels demonstrate that service-time variance and arrival burstiness affect queueing disciplines in starkly different ways:
 
-* **Heavy-tailed job sizes and `srpt` invariance (Panel a):** As $k_{\text{size}}$ decreases from $2.0$ (low-variance, near-Gaussian) to $0.5$ (heavy-tailed, squared coefficient of variation $C_S^2 = 5$), `fifo` response time surges by more than $2.6\times$ (from $W \approx 1.70$ to $W \approx 4.45$). Non-preemptive `sjf` dampens this growth ($W \approx 1.56 \to 3.16$), whereas preemptive **`srpt` remains completely invariant** across all shape parameters ($W \approx 1.40$ at $k_{\text{size}} = 2.0$ and $W \approx 1.38$ at $k_{\text{size}} = 0.5$, a **$\sim 69\%$ reduction** over `fifo`). Under heavy-tailed workloads, most jobs are very short while a few "elephant" tasks carry the bulk of total work; `srpt` preempts elephant jobs immediately upon short-job arrivals, isolating the majority of jobs from queueing delay.
-* **Modest sensitivity to arrival burstiness across $n=20$ servers (Panel b):** Unlike service-time variance, varying the inter-arrival shape from regular ($k_{\text{arr}} = 2.0$) to bursty ($k_{\text{arr}} = 0.5$) produces only a moderate absolute increase ($\Delta W \approx +0.44\text{ to }+0.75$) across all load balancers. Splitting the aggregate arrival stream across $n = 20$ servers strongly dampens per-queue arrival variability: under `sm` ($d=1$), independent thinning with $p = 1/20$ compresses the per-queue squared coefficient of variation $C_{a,\text{sm1}}^2 = (C_a^2 + 19)/20$ from $0.96$ to $1.20$ ($W \approx 6.40 \to 7.15$), while under `rr` summing $20$ consecutive inter-arrivals keeps $C_{a,\text{RR}}^2 = C_a^2 / 20 \le 0.25$ ($W \approx 3.55 \to 4.25$), allowing `rr` to still outperform `sm` ($d=1$) by more than $40\%$. State-aware policies (`sm` $d=2$: $W \approx 2.21 \to 2.76$; `scq`: $W \approx 1.07 \to 1.51$) continue to provide the lowest delays, rising slightly under $k_{\text{arr}} = 0.5$ only when instantaneous arrival clusters momentarily exceed total cluster capacity.
+* **Heavy-tailed job sizes and `srpt` invariance (Panel a):** As $k_{\text{size}}$ decreases from $2.0$ (low-variance, near-Gaussian) to $0.5$ (heavy-tailed, high-variance), `fifo` response time surges by more than $2.6\times$ (from $W \approx 1.70$ to $W \approx 4.45$). Non-preemptive `sjf` dampens this growth ($W \approx 1.56 \to 3.16$), whereas preemptive **`srpt` remains completely invariant** across all shape parameters ($W \approx 1.40$ at $k_{\text{size}} = 2.0$ and $W \approx 1.38$ at $k_{\text{size}} = 0.5$, a **$\sim 69\%$ reduction** over `fifo`). Under heavy-tailed workloads, most jobs are very short while a few "elephant" tasks carry the bulk of total work; `srpt` preempts elephant jobs immediately upon short-job arrivals, isolating the majority of jobs from queueing delay.
+* **Modest sensitivity to arrival burstiness across $n=20$ servers (Panel b):** Unlike service-time variance, varying the inter-arrival shape from regular ($k_{\text{arr}} = 2.0$) to bursty ($k_{\text{arr}} = 0.5$) produces only a moderate absolute increase ($\Delta W \approx +0.44\text{ to }+0.75$) across all load balancers. Splitting the aggregate arrival stream across $n = 20$ servers strongly dampens per-queue arrival variability: under `sm` ($d=1$), routing each arrival independently with probability $1/20$ smooths out clustered arrivals into a much more regular per-queue stream ($W \approx 6.40 \to 7.15$), while under `rr` assigning one job every $20$ arrivals averages out short-term fluctuations across the cycle ($W \approx 3.55 \to 4.25$), allowing `rr` to still outperform `sm` ($d=1$) by more than $40\%$. State-aware policies (`sm` $d=2$: $W \approx 2.21 \to 2.76$; `scq`: $W \approx 1.07 \to 1.51$) continue to provide the lowest delays, rising slightly under $k_{\text{arr}} = 0.5$ only when instantaneous arrival clusters momentarily exceed total cluster capacity.
 
 ### Experiment 5: Real HPC Workload (`LANL Mustang` Trace) Synthesis
 
@@ -128,10 +126,6 @@ Finally, we evaluate the full $4 \times 3$ matrix of load balancing (`sm` $d=1$,
 * **Two-orders-of-magnitude collapse under `fifo`:** Even though the *Mustang* trace is normalized to the exact same mean arrival and service rates ($\lambda = 0.85, \mu = 1.0$), `fifo` response times jump by roughly two orders of magnitude across **every** load balancing architecture compared to the exponential baseline: `sm` ($d=1$) rises from $\approx 6.65$ to $\approx 750$ ($113\times$), `sm` ($d=2$) from $\approx 2.31$ to $\approx 180$ ($78\times$), and even centralized `scq` from $\approx 1.12$ to $\approx 96$ ($86\times$). Load balancing alone cannot prevent large batch submissions of long-running HPC jobs from saturating all $20$ servers simultaneously.
 * **Round Robin inversion on real batch traces:** Unlike on synthetic exponential workloads where `rr` beat `sm` ($d=1$), on the *Mustang* trace `rr` under `fifo` performs **worse** than random `sm` ($d=1$) ($W \approx 880$ vs. $\approx 750$). In HPC traces, users submit correlated sequences of large multi-node jobs back-to-back; deterministic cyclic routing deals these consecutive heavy jobs across servers in lockstep, whereas random sampling occasionally leaves servers unblocked.
 * **Decentralized `sm` ($d=2$) + `srpt` outperforms centralized `scq`:** Introducing size-aware scheduling restores low latency on the *Mustang* trace: `sjf` reduces $W$ by from $4{\times}$ to $24{\times}$, while `srpt` cuts `sm` ($d=2$) delay by $71\times$. Remarkably, on the real trace, **decentralized `sm` ($d=2$) + `srpt` beats centralized `scq` + `srpt` by $\sim 39\%$**: when all $20$ servers are occupied by long HPC jobs, non-preemptive `scq` forces newly arrived short jobs to wait in the central queue until a running task finishes, whereas `sm` ($d=2$) + `srpt` routes short jobs to the less-loaded of two sampled servers and immediately preempts the active task.
-
-
-
-
 
 ## Statement on LLM Usage and Authorship
 

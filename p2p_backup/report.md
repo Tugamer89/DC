@@ -12,8 +12,8 @@ To bridge this gap, our extension introduces multi-copy redundancy, parallel tra
   * *Why It Is Relevant:* Real-world residential and edge nodes typically exhibit strongly asymmetric uplink/downlink ratios and heterogeneous capacities. Under single-stream scheduling, a fast uploader is artificially throttled by a slower receiver's download limit, leaving substantial network capacity idle and prolonging the initial vulnerability window before backups are safely distributed.
 * **2. Multi-Replica Redundancy vs. Erasure Coding (Experiments 1b, 4, 5)**
 
-  * *Research Question:* Under sustained *churn* and irreversible node failures, how much durability does multi-replica redundancy ($\text{copies} > 1$) gain over single-copy P2P and Client-Server baselines, and—given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$)—is it more resilient to maintain multiple replicas per fragment ($\text{copies} > 1$) or to increase the Erasure Coding expansion factor (larger $n$ with $\text{copies} = 1$)?
-  * *Why It Is Relevant:* Unlike datacenter storage, decentralized backup systems rely on transient participants that disconnect daily and fail permanently. Determining how to allocate a fixed storage and bandwidth budget between fragment dispersion ($n/k$) and block-level replication (`copies`)—while keeping background repair overhead sustainable—is a central design trade-off in fault-tolerant storage systems.
+  * *Research Question:* Under sustained *churn* and irreversible node failures, how much durability does multi-replica redundancy ($\text{copies} > 1$) gain over single-copy P2P and Client-Server baselines, and&mdash;given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$)&mdash;is it more resilient to maintain multiple replicas per fragment ($\text{copies} > 1$) or to increase the Erasure Coding expansion factor (larger $n$ with $\text{copies} = 1$)?
+  * *Why It Is Relevant:* Unlike datacenter storage, decentralized backup systems rely on transient participants that disconnect daily and fail permanently. Determining how to allocate a fixed storage and bandwidth budget between fragment dispersion ($n/k$) and block-level replication (`copies`)&mdash;while keeping background repair overhead sustainable&mdash;is a central design trade-off in fault-tolerant storage systems.
 * **3. Heuristic Peer Selection in Heterogeneous Networks (Experiment 6)**
 
   * *Research Question:* In heterogeneous networks comprising both highly reliable nodes and volatile peers, to what extent does a selection policy combining availability, durability, and estimated restore throughput (`smart`) reduce permanent data loss and wasted bandwidth compared to uniform random selection (`random`)?
@@ -83,12 +83,12 @@ To isolate the initial ingestion phase, we compare `p2p.cfg` ($20$ symmetric pee
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp1a_arch_startup_s67.png" alt="Initial startup transient in P2P vs. Client-Server (seed 67)" width="90%">
-  <figcaption><em>Figure 1a — Initial 2-hour startup transient comparing P2P (<code>copies=2</code>) and Client-Server (<code>copies=1</code>) architectures (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 1a &mdash; Initial 2-hour startup transient comparing P2P (<code>copies=2</code>) and Client-Server (<code>copies=1</code>) architectures (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp1a_arch_startup_s420.png" alt="Initial startup transient in P2P vs. Client-Server (seed 420)" width="90%">
-  <figcaption><em>Figure 1b — Initial 2-hour startup transient comparing P2P (<code>copies=2</code>) and Client-Server (<code>copies=1</code>) architectures (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 1b &mdash; Initial 2-hour startup transient comparing P2P (<code>copies=2</code>) and Client-Server (<code>copies=1</code>) architectures (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** Both architectures hold the same aggregate dataset ($20\text{ GiB}$) and complete full replication within $22\text{--}24\text{ minutes}$, but their bandwidth utilization profiles differ sharply:
@@ -102,12 +102,12 @@ Running the same two architectures over $2\text{ years}$ ($730\text{ days}$, `2-
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp1b_arch_churn_s67.png" alt="Long-term churn comparison between P2P and Client-Server (seed 67)" width="90%">
-  <figcaption><em>Figure 2a — Long-term durability and maintenance traffic over 2 years in P2P vs. Client-Server (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 2a &mdash; Long-term durability and maintenance traffic over 2 years in P2P vs. Client-Server (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp1b_arch_churn_s420.png" alt="Long-term churn comparison between P2P and Client-Server (seed 420)" width="90%">
-  <figcaption><em>Figure 2b — Long-term durability and maintenance traffic over 2 years in P2P vs. Client-Server (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 2b &mdash; Long-term durability and maintenance traffic over 2 years in P2P vs. Client-Server (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** Across both seeds, **P2P with `copies=2` preserves more than twice as much data as Client-Server with `copies=1`** ($7$ vs. $15$ lost nodes in `seed=67`, retaining $65\%$ vs. $25\%$ of data; $6$ vs. $14$ lost nodes in `seed=420`, retaining $70\%$ vs. $30\%$):
@@ -121,12 +121,12 @@ To isolate the impact of *max-min fair* parallelism when link capacities are asy
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp2_startup_comparison_s67.png" alt="Single-stream vs. dynamic parallel transfers during startup (seed 67)" width="90%">
-  <figcaption><em>Figure 3a — Single-stream (<code>max=1</code>) vs. dynamic parallel saturation (<code>max=0</code>) during startup (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 3a &mdash; Single-stream (<code>max=1</code>) vs. dynamic parallel saturation (<code>max=0</code>) during startup (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp2_startup_comparison_s420.png" alt="Single-stream vs. dynamic parallel transfers during startup (seed 420)" width="90%">
-  <figcaption><em>Figure 3b — Single-stream (<code>max=1</code>) vs. dynamic parallel saturation (<code>max=0</code>) during startup (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 3b &mdash; Single-stream (<code>max=1</code>) vs. dynamic parallel saturation (<code>max=0</code>) during startup (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** Out of the $40\text{ MiB/s}$ aggregate network upload capacity ($2 \times 10\text{ MiB/s}$ sources $+ 10 \times 2\text{ MiB/s}$ sinks), only the $20\text{ MiB/s}$ belonging to the two data-owning sources ($50\%$) can be utilized during initial backup:
@@ -140,12 +140,12 @@ The `asymmetric.cfg` scenario models $2$ `heavy_node` peers ($10\text{ GiB}$ dat
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp3_asymmetric_parallelism_s67.png" alt="Concurrency levels in asymmetric networks (seed 67)" width="90%">
-  <figcaption><em>Figure 4a — Impact of concurrency limits (<code>max=1, 2, 0</code>) in an asymmetric heavy/light peer network (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 4a &mdash; Impact of concurrency limits (<code>max=1, 2, 0</code>) in an asymmetric heavy/light peer network (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp3_asymmetric_parallelism_s420.png" alt="Concurrency levels in asymmetric networks (seed 420)" width="90%">
-  <figcaption><em>Figure 4b — Impact of concurrency limits (<code>max=1, 2, 0</code>) in an asymmetric heavy/light peer network (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 4b &mdash; Impact of concurrency limits (<code>max=1, 2, 0</code>) in an asymmetric heavy/light peer network (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** During the first $2\text{ hours}$, the $18$ `light_peer` nodes account for $47.4\%$ of total dataset bytes ($18\text{ GiB} / 38\text{ GiB}$) and complete their backups before the `heavy_node` peers arrive. Once the two $10\text{ GiB}$ nodes join at $t = 2\text{ hours}$ and subsequently undergo periodic $7\text{-day}$ failures, the plots highlight the distinction between bulk ingestion and incremental repair:
@@ -160,12 +160,12 @@ To quantify the marginal benefit of additional replicas under severe node churn 
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp4_replication_tradeoff_s67.png" alt="Replication factor trade-off under high churn (seed 67)" width="90%">
-  <figcaption><em>Figure 5a — Replication factor trade-off (<code>copies = 1, 2, 3</code>) under high churn over 2 years (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 5a &mdash; Replication factor trade-off (<code>copies = 1, 2, 3</code>) under high churn over 2 years (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp4_replication_tradeoff_s420.png" alt="Replication factor trade-off under high churn (seed 420)" width="90%">
-  <figcaption><em>Figure 5b — Replication factor trade-off (<code>copies = 1, 2, 3</code>) under high churn over 2 years (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 5b &mdash; Replication factor trade-off (<code>copies = 1, 2, 3</code>) under high churn over 2 years (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** Increasing the replication factor produces a clear, monotonic improvement in survival time and retained data across both seeds:
@@ -183,12 +183,12 @@ We compare two redundancy schemes sharing the **exact same $2.5\times$ storage a
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp5_ec_vs_replication_s67.png" alt="Pure Erasure Coding vs. Replication + EC at 2.5x overhead (seed 67)" width="90%">
-  <figcaption><em>Figure 6a — Pure Erasure Coding (<code>n=20, k=8, copies=1</code>) vs. Replication + EC (<code>n=10, k=8, copies=2</code>) at equal 2.5× overhead (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 6a &mdash; Pure Erasure Coding (<code>n=20, k=8, copies=1</code>) vs. Replication + EC (<code>n=10, k=8, copies=2</code>) at equal 2.5× overhead (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp5_ec_vs_replication_s420.png" alt="Pure Erasure Coding vs. Replication + EC at 2.5x overhead (seed 420)" width="90%">
-  <figcaption><em>Figure 6b — Pure Erasure Coding (<code>n=20, k=8, copies=1</code>) vs. Replication + EC (<code>n=10, k=8, copies=2</code>) at equal 2.5× overhead (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 6b &mdash; Pure Erasure Coding (<code>n=20, k=8, copies=1</code>) vs. Replication + EC (<code>n=10, k=8, copies=2</code>) at equal 2.5× overhead (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** Under extreme stress where the recovery-to-lifetime ratio reaches $T_{\text{rec}} / L = 3/5 = 0.6$ (meaning a peer fails again before completing recovery with probability $\frac{T_{\text{rec}}}{L + T_{\text{rec}}} = \frac{3}{5 + 3} = 37.5\%$ under exponential recovery times), both configurations operate in a supercritical churn regime and eventually lose all $25$ nodes ($\approx 23.3\text{ GiB}$) within $40\text{--}95\text{ days}$, exposing two competing effects:
@@ -202,12 +202,12 @@ Finally, `heterogeneous.cfg` evaluates `--peer-policy random` versus `--peer-pol
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp6_peer_selection_s67.png" alt="Random vs. Smart peer selection in heterogeneous networks (seed 67)" width="90%">
-  <figcaption><em>Figure 7a — Random vs. Smart peer selection in a heterogeneous network over 1 year (<code>seed=67</code>).</em></figcaption>
+  <figcaption><em>Figure 7a &mdash; Random vs. Smart peer selection in a heterogeneous network over 1 year (<code>seed=67</code>).</em></figcaption>
 </figure>
 
 <figure align="center" style="break-inside: avoid; page-break-inside: avoid;">
   <img src="figures/exp6_peer_selection_s420.png" alt="Random vs. Smart peer selection in heterogeneous networks (seed 420)" width="90%">
-  <figcaption><em>Figure 7b — Random vs. Smart peer selection in a heterogeneous network over 1 year (<code>seed=420</code>).</em></figcaption>
+  <figcaption><em>Figure 7b &mdash; Random vs. Smart peer selection in a heterogeneous network over 1 year (<code>seed=420</code>).</em></figcaption>
 </figure>
 
 **Analysis:** The `smart` policy dramatically improves data survival across both seeds by steering replicas away from the $16$ unstable `volatile_peer` nodes:

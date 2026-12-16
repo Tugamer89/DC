@@ -436,7 +436,7 @@ class Node:
                     ]
                     if available_peers:
                         chosen_peer = (
-                            max(shuffled(available_peers), key= self.peer_score)
+                            max(shuffled(available_peers), key=self.peer_score)
                             if sim.peer_policy == "smart"
                             else shuffled(available_peers)[0]
                         )

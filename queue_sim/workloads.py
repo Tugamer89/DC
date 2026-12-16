@@ -35,7 +35,7 @@ def parse_mustang(path=None):
         with urlopen(MUSTANG_URL) as url, NamedTemporaryFile(delete=False) as tmp:
             print(f"Downloading Mustang dataset (temporary file: {tmp.name})...", end=' ', flush=True)
             tmp.write(url.read())
-            shutil.move(tmp.name, path)  # fix Errno 18 on WSL
+        shutil.move(tmp.name, path)  # fix Errno 18 on WSL
         os.chmod(path, 0o644)
         print("done.")
     

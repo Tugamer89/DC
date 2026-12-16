@@ -1,37 +1,32 @@
-# Extending a Peer-to-Peer Backup Simulator: Multi-Replica Redundancy, Max-Min Fair Parallelism, and Smart Peer Selection
+# Extending Peer-to-Peer Backup Simulator: Multi-Replica Redundancy, Max-Min Fair Parallelism, and Smart Peer Selection
 
 ## Motivation and Research Questions
 
 The baseline simulator exhibits significant limitations compared to real-world decentralized storage systems: it restricts each fragment to a single remote copy, serializes network transfers to at most one upload and one download per node, and selects storage peers uniformly at random.
 
-To bridge this gap, our extension introduces multi-copy redundancy, parallel transfers governed by dynamic *max-min fair* bandwidth allocation, a heuristic peer selection policy (`smart`), and a continuous metrics monitoring subsystem. Specifically, this work investigates three research questions:
+To bridge this gap, our extension introduces multi-copy redundancy, parallel transfers governed by dynamic *max-min fair* bandwidth allocation, a heuristic peer selection policy, and a continuous metrics monitoring subsystem. Specifically, this work investigates three research questions:
 
-* **1. Parallelism and Bandwidth Saturation (Experiments 1a, 2, 3)**
-
+* **Parallelism and Bandwidth Saturation**
   * *Research Question:* How effectively do dynamic parallel transfers regulated by *max-min fair* allocation reduce initial data protection latency (*startup time*) and improve aggregate bandwidth utilization compared to single-stream transfers, particularly in topologies with asymmetric link capacities?
   * *Why It Is Relevant:* Real-world residential and edge nodes typically exhibit strongly asymmetric uplink/downlink ratios and heterogeneous capacities. Under single-stream scheduling, a fast uploader is artificially throttled by a slower receiver's download limit, leaving substantial network capacity idle and prolonging the initial vulnerability window before backups are safely distributed.
-* **2. Multi-Replica Redundancy vs. Erasure Coding (Experiments 1b, 4, 5)**
 
-  * *Research Question:* Under sustained *churn* and irreversible node failures, how much durability does multi-replica redundancy ($\text{copies} > 1$) gain over single-copy P2P and Client-Server baselines, and&mdash;given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$)&mdash;is it more resilient to maintain multiple replicas per fragment ($\text{copies} > 1$) or to increase the Erasure Coding expansion factor (larger $n$ with $\text{copies} = 1$)?
-  * *Why It Is Relevant:* Unlike datacenter storage, decentralized backup systems rely on transient participants that disconnect daily and fail permanently. Determining how to allocate a fixed storage and bandwidth budget between fragment dispersion ($n/k$) and block-level replication (`copies`)&mdash;while keeping background repair overhead sustainable&mdash;is a central design trade-off in fault-tolerant storage systems.
-* **3. Heuristic Peer Selection in Heterogeneous Networks (Experiment 6)**
+* **Multi-Replica Redundancy vs. Erasure Coding**
+  * *Research Question:* Under sustained *churn* and irreversible node failures, how much durability does multi-replica redundancy ($\text{copies} > 1$) gain over single-copy P2P and Client-Server baselines, and, given the exact same total storage overhead ($\frac{n}{k} \times \text{copies}$), is it more resilient to maintain multiple replicas per fragment ($\text{copies} > 1$) or to increase the Erasure Coding expansion factor (larger $n$ with $\text{copies} = 1$)?
+  * *Why It Is Relevant:* Unlike datacenter storage, decentralized backup systems rely on transient participants that disconnect daily and fail permanently. Determining how to allocate a fixed storage and bandwidth budget between fragment dispersion ($n/k$) and block-level replication (`copies`), while keeping background repair overhead sustainable, is a central design trade-off in fault-tolerant storage systems.
 
+* **Heuristic Peer Selection in Heterogeneous Networks**
   * *Research Question:* In heterogeneous networks comprising both highly reliable nodes and volatile peers, to what extent does a selection policy combining availability, durability, and estimated restore throughput (`smart`) reduce permanent data loss and wasted bandwidth compared to uniform random selection (`random`)?
   * *Why It Is Relevant:* Volunteer and hybrid P2P networks rarely consist of homogeneous hosts; uptime, mean lifetime, and link bandwidth vary by orders of magnitude. Naive random placement treats stable nodes and highly transient peers identically, leading to frequent mid-transfer disconnections (wasted bandwidth) and correlated replica losses before recovery can complete.
 
 ## Architecture and Implementation Details
 
-### Multi-Copy Support and Replica Dispersion
+### Periodic Metrics Monitoring
 
-The `Node` data model was extended with the `copies` parameter ($\ge 1$) and by replacing single-peer tracking with `backed_up_blocks: list[set[Node]]`. To maximize fault tolerance:
-
-* **Cross-block balancing (`find_block_to_back_up`):** A node always prioritizes the block with the fewest completed or in-flight replicas (`len(peers) + ongoing_backup[block_id] < self.copies`). Consequently, the system ensures every block has at least one remote copy before creating a new replica.
-* **Cross-peer dispersion (`schedule_next_upload` / `schedule_next_download`):** Eligible destination peers (online, possessing sufficient free space net of active downloads, and not already storing that specific `block_id`) are sorted primarily by the **ascending number of blocks belonging to the same owner already stored on that peer** (including in-flight transfers). This prevents concentrating multiple fragments of the same node onto a single peer, isolating the blast radius of individual node failures.
-* **Permanent data loss (`check_perm_data_loss`):** A node suffers irreversible data loss whenever the count of recoverable fragments, either held locally (`local_blocks[i]`) or stored on at least one remote peer (`len(backed_up_blocks[i]) > 0`), drops strictly below $k$. This typically occurs when a node fails and an insufficient number of its data blocks have been saved elsewhere within the network.
+The `MonitorBackup` event periodically samples the percentage breakdown of aggregate network upload capacity ($\sum \text{up}_i \cdot \Delta t$) into four mutually exclusive components (`net_backup_pct`, `net_restore_pct`, `net_wasted_pct`, `net_idle_pct`), tracking incremental `snapshot_bytes` deltas via `TrafficSnapshot` to avoid double-counting across intervals. It also tracks primary backup coverage (`backup_pct`, at least 1 copy), full target replica completion (`backup_copies_pct`), cumulative losses (`lost_nodes`, `lost_bytes`), and network startup time (`startup_time`).
 
 ### Parallel Transfers and Max-Min Fair Allocation on Connected Components
 
-Each node tracks sets of concurrent transfers (`current_uploads`, `current_downloads`), bounded by `--max-uploads` and `--max-downloads` (where `0` enables **dynamic saturation**, allowing new transfers as long as unallocated bandwidth exceeds $10^{-6}\text{ B/s}$).
+Each node tracks sets of concurrent transfers (`current_uploads`, `current_downloads`), bounded by `--max-uploads` and `--max-downloads` (where `0` enables **dynamic saturation**, allowing new transfers as long as unallocated bandwidth exceeds a threshold value of $10^{-6}\text{ B/s}$).
 
 Whenever a transfer starts (`start_transfer`) or finishes/cancels (`remove_transfer`), `reallocate_bandwidth()` updates transfer rates via a **water-filling max-min fair** algorithm:
 
@@ -39,6 +34,13 @@ Whenever a transfer starts (`start_transfer`) or finishes/cancels (`remove_trans
 2. **Water-filling:** At each step, the algorithm identifies the tightest link bottleneck $\min\left(\frac{B_{\text{up},u}}{|\mathcal{U}_u|}, \frac{B_{\text{down},d}}{|\mathcal{D}_d|}\right)$, freezes all flows constrained by that bottleneck, and subtracts their allocated bandwidth from the corresponding endpoints until all flows in the component are assigned.
 3. **Checkpointing and versioning (`Transfer.version`):** For any active transfer whose rate changes beyond floating-point tolerance, bytes transferred up to $t_{\text{now}}$ are checkpointed (`bytes_transferred = current_bytes(self.t)`), `version` is incremented, and a new `TransferComplete` event is scheduled with delay $\text{remaining\_bytes} / \text{new\_speed}$. Stale completion events carrying outdated versions are discarded in $O(1)$.
 4. **Wasted bandwidth accounting:** When an `Offline` or `Fail` event occurs, all active transfers involving that node are aborted (`canceled=True`) and their partially transmitted bytes are accumulated into `wasted_bytes`.
+
+### Multi-Copy Support and Replica Dispersion
+
+The `Node` data model was extended with the `copies` parameter ($\ge 1$) and by replacing single-peer tracking with `backed_up_blocks: list[set[Node]]`. To maximize fault tolerance:
+
+* **Cross-block balancing (`find_block_to_back_up`):** A node always prioritizes the block with the fewest completed or in-flight replicas (`len(peers) + ongoing_backup[block_id] < self.copies`). Consequently, the system ensures every block has at least one remote copy before creating a new replica.
+* **Cross-peer dispersion (`schedule_next_upload` / `schedule_next_download`):** Eligible destination peers (online, possessing sufficient free space net of active downloads, and not already storing that specific `block_id`) are sorted primarily by the **ascending number of blocks belonging to the same owner already stored on that peer** (including in-flight transfers). This prevents concentrating multiple fragments of the same node onto a single peer, isolating the blast radius of individual node failures.
 
 ### Smart Peer Selection Policy
 
@@ -53,16 +55,12 @@ where $U_p$ and $D_p$ denote `average_uptime` and `average_downtime`, $T_{\text{
 During **backup** (both push in `schedule_next_upload` and pull in `schedule_next_download`), candidate peers are sorted by the ratio
 
 $$
-\frac{b_{\text{held}}(\text{owner}, p) + b_{\text{inflight}}(\text{owner}, p) + 1}{\text{score}(p)},
+\frac{\text{blocks}_{\text{held}}(\text{owner}, p) + \text{blocks}_{\text{inflight}}(\text{owner}, p) + 1}{\text{score}(p)},
 $$
 
 balancing cross-peer dispersion against peer reliability so that replicas are concentrated on stable, long-lived nodes without placing duplicate copies of the same block on a single host.
 
 During **restore**, when the recovering node pulls missing fragments (`schedule_next_download`), it selects the online holder with the highest `peer_score` (`max(shuffled(available_peers), key=self.peer_score)`), minimizing both recovery duration and the probability of mid-transfer disconnection (whereas push-initiated restores in `schedule_next_upload` dispatch blocks opportunistically as holders become available).
-
-### Periodic Metrics Monitoring
-
-The `MonitorBackup` event periodically samples the percentage breakdown of aggregate network upload capacity ($\sum u_i \cdot \Delta t$) into four mutually exclusive components (`net_backup_pct`, `net_restore_pct`, `net_wasted_pct`, `net_idle_pct`), accurately accounting for in-flight bytes via `TrafficSnapshot`. It also tracks primary backup coverage (`backup_pct`, at least 1 copy), full target replica completion (`backup_copies_pct`), cumulative losses (`lost_nodes`, `lost_bytes`), and network startup time (`startup_time`).
 
 ## Experimental Setup and Multi-Seed Consistency
 
@@ -240,7 +238,7 @@ While time-series plots capture event-driven transients (such as step-wise losse
 
 *Table 1: Aggregated simulation metrics ($\mu \pm \sigma$) across 30 independent random seeds ($\text{seed} \in [100, 129]$).*
 
-**Summary of Multi-Seed Findings:** Across all 30 seeds, the quantitative aggregates confirm the core architectural trade-offs identified in the time-series analysis: dynamic *max-min fair* saturation (`max=0`) cuts full startup latency by roughly $4\times$ in asymmetric startup topologies (Experiment 2) and reduces primary $100\%$ protection time nearly $3\times$ under asymmetric churn (Experiment 3); multi-replica P2P more than doubles long-term data retention over single-copy Client-Server at the cost of higher steady-state repair traffic (Experiment 1b); increasing `copies` from $1$ to $3$ yields monotonic gains in survival under heavy churn (Experiment 4); and `smart` peer selection more than halves mean lost nodes, achieves $8/30$ zero-loss runs (versus $0/30$ for `random`), and cuts background backup maintenance overhead by $3\times$ in heterogeneous networks (Experiment 6).
+Overall, the multi-seed results in Table 1 confirm the core architectural trade-offs observed in the time-series analysis.
 
 ## LLM Usage
 

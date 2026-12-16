@@ -1,33 +1,39 @@
-# Experimental Analysis of Load Balancing, Scheduling Policies, and Realistic Workloads in Multi-Server Queueing Systems
+# Extending Multi-Server Queueing Simulator: Load Balancing, Size-Aware Scheduling, and Realistic Workloads
 
 ## Motivation and Research Questions
 
-The baseline simulator implements the *Supermarket Model* ($M/M/n$ with random sampling of $d$ queues and FIFO service), which relies on two simplifying assumptions: (i) memoryless exponential inter-arrival and service times, and (ii) strict *First-In, First-Out* execution without priorities or preemption.
+The baseline simulator implements the *Supermarket Model* ($M/M/n$ with random sampling of $d$ queues and FIFO service), which relies on two simplifying assumptions: it models arrivals and service times as memoryless exponential processes, and it enforces strict *First-In, First-Out* (`fifo`) execution without job-size awareness or preemption.
 
-In production environments, however, workloads exhibit heavy-tailed job sizes, temporal burstiness, and strong heterogeneity in execution times. This simulator extension was developed to answer three core research questions:
+To bridge the gap toward production multi-server clusters, our extension introduces alternative load balancing architectures (`scq` and `rr`), size-aware and preemptive local scheduling disciplines (`sjf` and `srpt`), and realistic workload generators (`weibull` and *LANL Mustang* traces). Specifically, this work investigates three research questions:
 
-* **Load Balancing Effectiveness:** How closely does the *Power of Two Choices* paradigm (`sm` with $d=2$) approximate the optimal performance of a single centralized queue (`scq`) compared to stateless policies like *Round Robin* (`rr`) or random assignment ($d=1$), as system utilization $\rho = \lambda / \mu$ increases?
-* **Impact of Local Scheduling and Preemption:** To what extent do size-aware policies &mdash; *Shortest Job First* (`sjf`) and *Shortest Remaining Processing Time* (`srpt`) &mdash; reduce the mean system response time $W$, and how does preemption interact with the underlying queue architecture (`sm`/`rr` vs `scq`)?
-* **Sensitivity to Realistic Workloads:** How does system performance degrade when departing from Markovian assumptions using Weibull distributions with controlled variance ($k < 1$ and $k > 1$) and real-world HPC cluster traces (*LANL Mustang*), and which combinations of load balancing and scheduling best mitigate *head-of-line blocking*?
+* **Load Balancing Effectiveness**
+  * *Research Question:* How closely does the *Power of Two Choices* paradigm (`sm` with $d=2$) approximate the optimal performance of a single centralized queue (`scq`) compared to stateless policies such as *Round Robin* (`rr`) or pure random assignment ($d=1$), as system utilization $\rho = \lambda / \mu$ increases?
+  * *Why It Is Relevant:* In large-scale multi-server systems, an idealized single shared queue (`scq`) serves as the theoretical lower bound on waiting time, whereas practical decentralized dispatchers must operate with minimal or zero queue-state information. We can determine how much state awareness is actually required to prevent severe queue buildup by quantifying how effectively limited state sampling (`sm` with $d = 2$ or $d = 5$) and state-oblivious cyclic routing (`rr`) suppress heavy-traffic response times and stationary queue-length tails.
+
+* **Impact of Local Scheduling and Preemption**
+  * *Research Question:* To what extent do size-aware policies, *Shortest Job First* (`sjf`) and *Shortest Remaining Processing Time* (`srpt`), reduce mean system response time $W$, and how does preemption interact with the underlying queue architecture (`sm`/`rr` vs. `scq`)?
+  * *Why It Is Relevant:* Under `fifo`, a single long-running task stalls all subsequent short jobs queued behind it (*head-of-line blocking*). Understanding when non-preemptive reordering (`sjf`) suffices versus when preempting active executions (`srpt`) is necessary, and how shared-queue pooling alters that boundary, is essential for latency-sensitive service systems.
+
+* **Sensitivity to Realistic Workloads**
+  * *Research Question:* How does system performance degrade when departing from Markovian assumptions using Weibull distributions with controlled variance ($k < 1$ and $k > 1$) and real-world HPC cluster traces (*LANL Mustang*), and which combinations of load balancing and scheduling best mitigate *head-of-line blocking*?
+  * *Why It Is Relevant:* Production datacenter and HPC workloads exhibit heavy-tailed job sizes, temporal arrival burstiness, and correlated batch submissions that violate Poisson/exponential assumptions. Evaluating policies under controlled shape parameters and real traces reveals failure modes, such as cyclic lockstep congestion in `rr`, that remain hidden in purely memoryless benchmarks.
 
 ## Architecture and Implementation Details
-
-The extensions were integrated into `queue_sim.py` and `workloads.py` while preserving the discrete-event engine of `Simulation`. Below we describe the non-trivial design decisions.
 
 ### Load Balancing Policies
 
 Alongside the original **Supermarket (`sm`)** policy, two policies at opposite ends of the architectural spectrum were implemented:
 
-1. **Single Central Queue (`scq`):** Replaces per-server local queues with a single shared waiting structure (`self.central_queue`). Upon job arrival, `select_server()` looks for the first idle server (`running[i] is None`); if all $n$ servers are busy, the job enters the central queue and is fetched by the first server that finishes its active task (`Completion`). This represents the theoretical lower bound on waiting time for a given service discipline, at the cost of centralized coordination.
-2. **Round Robin (`rr`):** Assigns incoming jobs cyclically across servers via a modulo-$n$ pointer ($\text{server} = r \bmod n$), completely ignoring queue occupancy. This isolates the effect of arrival regularization from state-dependent sampling (`sm`).
+* **Round Robin (`rr`):** Assigns incoming jobs cyclically across servers via a modulo-$n$ pointer ($\text{server} = r \bmod n$), completely ignoring queue occupancy. This isolates the effect of arrival regularization from state-dependent sampling (`sm`).
+* **Single Central Queue (`scq`):** Replaces per-server local queues with a single shared waiting structure (`self.central_queue`). Upon job arrival, `select_server()` looks for the first idle server (`running[i] is None`); if all $n$ servers are busy, the job enters the central queue and is fetched by the first server that finishes its active task (`Completion`). This represents the theoretical lower bound on waiting time for a given service discipline.
 
 ### Scheduling Policies and Lazy Event Invalidation
 
 To support **Shortest Job First (`sjf`)** and **Shortest Remaining Processing Time (`srpt`)** alongside **`fifo`**, the underlying queue container is chosen dynamically: a `collections.deque` ($O(1)$) for `fifo`, or a list maintained as a min-heap via `heapq` ($O(\log m)$) for `sjf` and `srpt`.
 
 The most delicate aspect of implementing **`srpt`** in an event-driven simulator is **preemption**: when a new job arrives at a busy `chosen_server`, the simulator computes the true remaining service time of the currently executing job:
-$$r_{\text{rem}} = r_{\text{prev}} - (t_{\text{now}} - t_{\text{start}})$$
-If the arriving job's size is strictly smaller than $r_{\text{rem}}$, the running job is preempted, its `remaining_times` entry is updated to $r_{\text{rem}}$, and it is pushed back into the priority heap. Because Python's standard `heapq` and the `Simulation` implementation do not support sub-linear removal of arbitrary events already scheduled in the global event queue, we introduced a **lazy versioning mechanism (`run_versions[job_id]`)**:
+$$r_{\text{new}} = r_{\text{prev}} - (t_{\text{now}} - t_{\text{start}})$$
+If the arriving job's size is strictly smaller than $r_{\text{new}}$, the running job is preempted, its `remaining_times` entry is updated to $r_{\text{new}}$, and it is pushed back into the priority heap. Because Python's standard `heapq` and the `Simulation` implementation do not support sub-linear removal of arbitrary events already scheduled in the global event queue, we introduced a **lazy versioning mechanism (`run_versions[job_id]`)**:
 
 * Each preemption increments `run_versions[job_id]` and schedules a new `Completion(job_id, queue_index, run_version)` event.
 * When a stale `Completion` event is later popped from the event queue, it compares its stored `run_version` against `sim.run_versions[job_id]` and returns immediately in $O(1)$ without mutating system state.
@@ -41,8 +47,8 @@ Three traffic regimes were integrated into `Queues.__init__` from `workloads.py`
 * **Exponential (`exp`):** Poisson arrival process with aggregate rate $n\lambda$ and exponentially distributed job sizes with mean $1/\mu$.
 * **Weibull (`weibull`):** Uses `weibull_generator(shape, mean)`, calibrating the scale parameter $\eta$ via the Gamma function:
   $$\eta = \frac{\text{mean}}{\Gamma\left(1 + \frac{1}{k}\right)}$$
-  This guarantees that the expected value remains constant ($1/(n\lambda)$ for inter-arrivals and $1/\mu$ for job sizes) as the shape parameter $k$ (`--arrival-shape`, `--size-shape`) varies. Values $k < 1$ (e.g., $k = 0.5$) yield heavy-tailed, high-variance distributions, whereas $k > 1$ (e.g., $k = 2.0$) produce more regular, bell-shaped workloads.
-* **LANL Mustang Real Trace (`mustang`):** Parses the *ATLAS/Mustang* cluster dataset (`mustang_release_v1.0beta.csv.gz`), filtering for `COMPLETED` jobs and extracting inter-arrival delays $\Delta t$ from `submit_time` timestamps and total work as $S = (t_{\text{end}} - t_{\text{start}}) \times \text{node\_count}$. The trace is normalized so that mean inter-arrival delay and mean job size match $1/(n\lambda)$ and $1/\mu$, and replayed cyclically via `itertools.cycle`.
+  This guarantees that the expected value remains constant ($1/(n\lambda)$ for inter-arrivals and $1/\mu$ for job sizes) as the shape parameter $k$ (`--arrival-shape`, `--size-shape`) varies. Values $k < 1$ (e.g., $k = 0.5$) yield heavy-tailed, high-variance distributions, $k = 1$ reduces identically to the exponential distribution (`exp`), and $k > 1$ (e.g., $k = 2.0$) produce more regular, bell-shaped workloads.
+* **LANL Mustang Real Trace (`mustang`):** Parses the *ATLAS/Mustang* cluster dataset, filtering for `COMPLETED` jobs and extracting inter-arrival delays $\Delta t$ from `submit_time` timestamps and total work as $S = (t_{\text{end}} - t_{\text{start}}) \times \text{node\_count}$. The trace is normalized so that mean inter-arrival delay and mean job size match $1/(n\lambda)$ and $1/\mu$, and replayed cyclically via `itertools.cycle`.
 
 ## Experimental Setup and Reproducibility
 
@@ -51,7 +57,7 @@ To prevent initial transients or single-run randomness from skewing the results,
 * **System parameters:** $n = 20$ servers (increased to $n = 100$ in Experiment 2 to capture mean-field queue-length asymptotics), service rate $\mu = 1.0$, and simulation horizon $\max\_t = 100\,000$ time units (corresponding to approximately $1 \times 10^6$ to $1.9 \times 10^6$ completed jobs per run).
 * **Statistical significance:** Every configuration was executed across **5 independent random seeds** ($\text{seed} \in \{67, 104, 314, 404, 420\}$), plotting the mean $\pm$ standard deviation ($\mu \pm \sigma$) of the average system response time $W$ and stationary queue-length tail probabilities.
 
-All simulations, summary tables, and figures can be reproduced automatically in parallel via `run_experiments.sh`.
+All simulations and figures can be reproduced automatically via `run_experiments.sh`.
 
 ## Experimental Results and Analysis
 
@@ -127,7 +133,7 @@ Finally, we evaluate the full $4 \times 3$ matrix of load balancing (`sm` $d=1$,
 * **Round Robin inversion on real batch traces:** Unlike on synthetic exponential workloads where `rr` beat `sm` ($d=1$), on the *Mustang* trace `rr` under `fifo` performs **worse** than random `sm` ($d=1$) ($W \approx 880$ vs. $\approx 750$). In HPC traces, users submit correlated sequences of large multi-node jobs back-to-back; deterministic cyclic routing deals these consecutive heavy jobs across servers in lockstep, whereas random sampling occasionally leaves servers unblocked.
 * **Decentralized `sm` ($d=2$) + `srpt` outperforms centralized `scq`:** Introducing size-aware scheduling restores low latency on the *Mustang* trace: `sjf` reduces $W$ by from $4{\times}$ to $24{\times}$, while `srpt` cuts `sm` ($d=2$) delay by $71\times$. Remarkably, on the real trace, **decentralized `sm` ($d=2$) + `srpt` beats centralized `scq` + `srpt` by $\sim 39\%$**: when all $20$ servers are occupied by long HPC jobs, non-preemptive `scq` forces newly arrived short jobs to wait in the central queue until a running task finishes, whereas `sm` ($d=2$) + `srpt` routes short jobs to the less-loaded of two sampled servers and immediately preempts the active task.
 
-## Statement on LLM Usage and Authorship
+## LLM Usage
 
 In accordance with the guidelines, we declare that we exclusively used **Gemini 4 Hydrogen** (standard web interface) according to the following process:
 
